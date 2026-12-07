@@ -1,0 +1,710 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { isSupabaseConfigured, supabase } from './lib/supabase.js';
+
+const DEMO_KEY = 'quizclub-demo-v1';
+const DEMO_QUIZZES = [
+  {
+    id: 'quiz-planete',
+    title: 'Notre planète',
+    description: 'Des océans aux sommets, explorez les grands équilibres du vivant.',
+    category: 'Nature',
+    published: true,
+    levels: [
+      {
+        id: 'planete-1',
+        title: 'Terre en vue',
+        questions: [
+          { prompt: 'Quel est le plus grand océan de la planète ?', explanation: 'Le Pacifique couvre environ un tiers de la surface terrestre.', answers: [{ id: 'p1a1', text: 'Atlantique', correct: false }, { id: 'p1a2', text: 'Pacifique', correct: true }, { id: 'p1a3', text: 'Indien', correct: false }, { id: 'p1a4', text: 'Arctique', correct: false }] },
+          { prompt: 'Combien de continents compte-t-on généralement ?', explanation: 'Le modèle le plus courant distingue sept continents.', answers: [{ id: 'p2a1', text: 'Cinq', correct: false }, { id: 'p2a2', text: 'Six', correct: false }, { id: 'p2a3', text: 'Sept', correct: true }, { id: 'p2a4', text: 'Huit', correct: false }] },
+          { prompt: 'Quel gaz est le plus présent dans l’atmosphère terrestre ?', explanation: 'L’azote représente près de 78 % de l’air que nous respirons.', answers: [{ id: 'p3a1', text: 'Oxygène', correct: false }, { id: 'p3a2', text: 'Dioxyde de carbone', correct: false }, { id: 'p3a3', text: 'Azote', correct: true }, { id: 'p3a4', text: 'Argon', correct: false }] },
+        ],
+      },
+      {
+        id: 'planete-2',
+        title: 'Le monde vivant',
+        questions: [
+          { prompt: 'Quel mammifère est capable de voler ?', explanation: 'Les chauves-souris sont les seuls mammifères capables de vol actif.', answers: [{ id: 'p4a1', text: 'L’écureuil volant', correct: false }, { id: 'p4a2', text: 'La chauve-souris', correct: true }, { id: 'p4a3', text: 'Le lémurien', correct: false }, { id: 'p4a4', text: 'Le colugo', correct: false }] },
+          { prompt: 'Comment appelle-t-on un animal qui se nourrit de plantes et de viande ?', explanation: 'Omnivore vient du latin omnis (tout) et vorare (dévorer).', answers: [{ id: 'p5a1', text: 'Herbivore', correct: false }, { id: 'p5a2', text: 'Carnivore', correct: false }, { id: 'p5a3', text: 'Omnivore', correct: true }, { id: 'p5a4', text: 'Insectivore', correct: false }] },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'quiz-cinema',
+    title: 'Dans les coulisses du cinéma',
+    description: 'Des métiers du plateau aux secrets de fabrication des films.',
+    category: 'Culture',
+    published: true,
+    levels: [
+      {
+        id: 'cinema-1',
+        title: 'Action !',
+        questions: [
+          { prompt: 'Qui dirige la vision artistique d’un film sur le plateau ?', explanation: 'Le ou la cinéaste dirige les interprètes et les équipes pour donner forme au film.', answers: [{ id: 'c1a1', text: 'Le chef opérateur', correct: false }, { id: 'c1a2', text: 'Le réalisateur', correct: true }, { id: 'c1a3', text: 'Le producteur', correct: false }, { id: 'c1a4', text: 'Le monteur', correct: false }] },
+          { prompt: 'Quel métier assemble les plans après le tournage ?', explanation: 'Le montage donne son rythme et sa continuité au récit filmé.', answers: [{ id: 'c2a1', text: 'Le décorateur', correct: false }, { id: 'c2a2', text: 'Le scripte', correct: false }, { id: 'c2a3', text: 'Le monteur', correct: true }, { id: 'c2a4', text: 'Le régisseur', correct: false }] },
+          { prompt: 'Que désigne un storyboard ?', explanation: 'Il s’agit d’une suite de dessins qui prévisualise les plans d’une scène.', answers: [{ id: 'c3a1', text: 'Le découpage dessiné des scènes', correct: true }, { id: 'c3a2', text: 'La liste des acteurs', correct: false }, { id: 'c3a3', text: 'Le générique de fin', correct: false }, { id: 'c3a4', text: 'Le budget du film', correct: false }] },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'quiz-sciences',
+    title: 'Petites expériences',
+    description: 'Des idées simples pour comprendre les phénomènes autour de nous.',
+    category: 'Sciences',
+    published: true,
+    levels: [
+      {
+        id: 'sciences-1',
+        title: 'Curiosité en mouvement',
+        questions: [
+          { prompt: 'Quelle force nous garde à la surface de la Terre ?', explanation: 'La gravité attire les objets vers le centre de la Terre.', answers: [{ id: 's1a1', text: 'Le magnétisme', correct: false }, { id: 's1a2', text: 'La gravité', correct: true }, { id: 's1a3', text: 'La pression', correct: false }, { id: 's1a4', text: 'La friction', correct: false }] },
+          { prompt: 'À quelle température l’eau bout-elle au niveau de la mer ?', explanation: 'La température d’ébullition de l’eau pure est de 100 °C à pression normale.', answers: [{ id: 's2a1', text: '80 °C', correct: false }, { id: 's2a2', text: '90 °C', correct: false }, { id: 's2a3', text: '100 °C', correct: true }, { id: 's2a4', text: '120 °C', correct: false }] },
+          { prompt: 'Quelle planète est surnommée la planète rouge ?', explanation: 'La poussière riche en oxyde de fer donne à Mars sa teinte rougeâtre.', answers: [{ id: 's3a1', text: 'Vénus', correct: false }, { id: 's3a2', text: 'Mars', correct: true }, { id: 's3a3', text: 'Jupiter', correct: false }, { id: 's3a4', text: 'Mercure', correct: false }] },
+        ],
+      },
+    ],
+  },
+];
+
+const emptyQuestion = () => ({
+  prompt: '',
+  explanation: '',
+  answers: [{ text: '', correct: true }, { text: '', correct: false }, { text: '', correct: false }, { text: '', correct: false }],
+});
+
+const emptyLevel = () => ({ title: '', questions: [emptyQuestion()] });
+
+function readDemoStore() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(DEMO_KEY));
+    if (stored && Array.isArray(stored.quizzes) && Array.isArray(stored.progress)) return stored;
+  } catch {
+    // A corrupted local preview can be safely rebuilt from its sample data.
+  }
+  return { quizzes: DEMO_QUIZZES, progress: [] };
+}
+
+function playerEmail(name) {
+  const username = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  return `${username}@joueurs.quizclub.app`;
+}
+
+function Icon({ name, size = 20 }) {
+  const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+  const paths = {
+    grid: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
+    book: <><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v17H6.5A2.5 2.5 0 0 0 4 22z" /><path d="M4 5.5v14A2.5 2.5 0 0 1 6.5 17H20" /></>,
+    lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3" /><path d="M12 14v3" /></>,
+    logout: <><path d="M10 17l5-5-5-5" /><path d="M15 12H3" /><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6" /></>,
+    arrow: <><path d="M5 12h14" /><path d="m13 6 6 6-6 6" /></>,
+    check: <path d="m5 12 4 4L19 6" />,
+    plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
+    back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h12" /></>,
+    spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" /></>,
+  };
+  return <svg {...common}>{paths[name] || paths.spark}</svg>;
+}
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [authMode, setAuthMode] = useState('login');
+  const [accountMode, setAccountMode] = useState('player');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [screen, setScreen] = useState('home');
+  const [quizzes, setQuizzes] = useState([]);
+  const [levels, setLevels] = useState([]);
+  const [progress, setProgress] = useState([]);
+  const [demoData, setDemoData] = useState(() => readDemoStore());
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [selectedQuiz, setSelectedQuiz] = useState(null);
+  const [selectedLevel, setSelectedLevel] = useState(null);
+  const [questions, setQuestions] = useState([]);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [result, setResult] = useState(null);
+  const [refreshVersion, setRefreshVersion] = useState(0);
+  const [draft, setDraft] = useState({ title: '', description: '', category: '', levels: [emptyLevel()] });
+
+  const demo = !isSupabaseConfigured;
+  const displayName = user?.displayName || user?.user_metadata?.display_name || user?.email?.split('@')[0] || '';
+  const visibleQuizzes = useMemo(() => quizzes.filter((quiz) => quiz.published || isAdmin), [quizzes, isAdmin]);
+  const myProgress = useMemo(() => progress.filter((item) => demo ? item.player_name === displayName : item.user_id === user?.id), [progress, demo, displayName, user?.id]);
+
+  useEffect(() => {
+    if (!supabase) {
+      const store = readDemoStore();
+      const storedPlayer = sessionStorage.getItem('quizclub-preview-player');
+      setDemoData(store);
+      setQuizzes(store.quizzes);
+      setLevels(store.quizzes.flatMap((quiz) => quiz.levels.map((level, index) => ({ ...level, quiz_id: quiz.id, sort_order: index }))));
+      setProgress(store.progress);
+      if (storedPlayer) setUser({ displayName: storedPlayer, demo: true });
+      setIsAdmin(sessionStorage.getItem('quizclub-preview-admin') === 'true');
+      setLoading(false);
+      return undefined;
+    }
+
+    supabase.auth.getSession().then(({ data, error }) => {
+      if (error) setNotice(error.message);
+      setUser(data?.session?.user || null);
+      setLoading(false);
+    });
+    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user || null);
+      if (!session) {
+        setIsAdmin(false);
+        setQuizzes([]);
+        setLevels([]);
+        setProgress([]);
+      }
+    });
+    return () => authListener.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (demo || !user) return;
+    let active = true;
+    async function loadAccount() {
+      setLoading(true);
+      const [profileResult, adminResult, quizResult, levelResult, progressResult] = await Promise.all([
+        supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle(),
+        supabase.rpc('is_admin'),
+        supabase.from('quizzes').select('*').order('created_at', { ascending: false }),
+        supabase.from('quiz_levels').select('*').order('sort_order'),
+        supabase.from('player_progress').select('*').eq('user_id', user.id),
+      ]);
+      if (!active) return;
+      const failed = [profileResult, adminResult, quizResult, levelResult, progressResult].find((item) => item.error);
+      if (failed) setNotice(`Supabase : ${failed.error.message}`);
+      if (profileResult.data?.display_name) {
+        setUser((current) => current && ({ ...current, user_metadata: { ...current.user_metadata, display_name: profileResult.data.display_name } }));
+      }
+      setIsAdmin(Boolean(adminResult.data));
+      setQuizzes(quizResult.data || []);
+      setLevels(levelResult.data || []);
+      setProgress(progressResult.data || []);
+      setLoading(false);
+    }
+    loadAccount();
+    return () => { active = false; };
+  }, [demo, user?.id, refreshVersion]);
+
+  function updateDemoData(next) {
+    setDemoData(next);
+    setQuizzes(next.quizzes);
+    setLevels(next.quizzes.flatMap((quiz) => quiz.levels.map((level, index) => ({ ...level, quiz_id: quiz.id, sort_order: index }))));
+    setProgress(next.progress);
+    localStorage.setItem(DEMO_KEY, JSON.stringify(next));
+  }
+
+  async function signIn(event) {
+    event.preventDefault();
+    setNotice('');
+    if (demo) {
+      const player = accountMode === 'admin'
+        ? email.trim().split('@')[0] || 'Admin démo'
+        : name.trim();
+      if (!player) return setNotice('Saisissez votre prénom pour commencer.');
+      sessionStorage.setItem('quizclub-preview-player', player);
+      sessionStorage.setItem('quizclub-preview-admin', String(accountMode === 'admin'));
+      setUser({ displayName: player, demo: true });
+      setIsAdmin(accountMode === 'admin');
+      setDemoData(readDemoStore());
+      const store = readDemoStore();
+      setQuizzes(store.quizzes);
+      setLevels(store.quizzes.flatMap((quiz) => quiz.levels.map((level, index) => ({ ...level, quiz_id: quiz.id, sort_order: index }))));
+      setProgress(store.progress);
+      setScreen(accountMode === 'admin' ? 'admin' : 'home');
+      return;
+    }
+    setBusy(true);
+    const identifier = accountMode === 'player' ? playerEmail(name.trim()) : email.trim();
+    const { error } = authMode === 'signup'
+      ? await supabase.auth.signUp({ email: identifier, password, options: { data: { display_name: name.trim() } } })
+      : await supabase.auth.signInWithPassword({ email: identifier, password });
+    setBusy(false);
+    if (error) return setNotice(error.message);
+    if (authMode === 'signup') setNotice('Compte créé. Vous pouvez maintenant vous connecter.');
+  }
+
+  async function signOut() {
+    if (demo) {
+      sessionStorage.removeItem('quizclub-preview-player');
+      sessionStorage.removeItem('quizclub-preview-admin');
+      setUser(null);
+      setIsAdmin(false);
+      setScreen('home');
+      return;
+    }
+    const { error } = await supabase.auth.signOut();
+    if (error) setNotice(`Déconnexion impossible : ${error.message}`);
+    else setScreen('home');
+  }
+
+  function openQuiz(quiz) {
+    setSelectedQuiz(quiz);
+    setScreen('quiz');
+  }
+
+  async function startLevel(quiz, level) {
+    setBusy(true);
+    setNotice('');
+    setSelectedQuiz(quiz);
+    setSelectedLevel(level);
+    setAnswers({});
+    setQuestionIndex(0);
+    setResult(null);
+    if (demo) {
+      setQuestions((level.questions || []).map((question, index) => ({
+        ...question,
+        id: question.id || `${level.id}-question-${index}`,
+      })));
+      setScreen('play');
+      setBusy(false);
+      return;
+    }
+    const { data: questionRows, error: questionError } = await supabase.from('questions').select('*').eq('level_id', level.id).order('sort_order');
+    if (questionError) {
+      setNotice(`Impossible d’ouvrir ce niveau : ${questionError.message}`);
+      setBusy(false);
+      return;
+    }
+    const ids = questionRows.map((question) => question.id);
+    const { data: answerRows, error: answerError } = await supabase.from('answers').select('*').in('question_id', ids).order('sort_order');
+    if (answerError) {
+      setNotice(`Impossible de charger les réponses : ${answerError.message}`);
+      setBusy(false);
+      return;
+    }
+    setQuestions(questionRows.map((question) => ({
+      ...question,
+      answers: answerRows.filter((answer) => answer.question_id === question.id).map((answer) => ({ ...answer, text: answer.answer_text })),
+    })));
+    setScreen('play');
+    setBusy(false);
+  }
+
+  async function finishLevel() {
+    const picked = questions.map((question) => answers[question.id]).filter(Boolean);
+    if (picked.length !== questions.length) return setNotice('Répondez à chaque question avant de terminer.');
+    setBusy(true);
+    setNotice('');
+    let outcome;
+    if (demo) {
+      const score = questions.reduce((sum, question) => sum + (question.answers.find((answer) => answer.id === answers[question.id])?.correct ? 1 : 0), 0);
+      outcome = { score, total: questions.length, passed: score * 100 >= questions.length * 70 };
+      const old = demoData.progress.find((item) => item.level_id === selectedLevel.id && item.player_name === displayName);
+      const row = {
+        level_id: selectedLevel.id,
+        player_name: displayName,
+        last_score: outcome.score,
+        best_score: Math.max(old?.best_score || 0, outcome.score),
+        attempts: (old?.attempts || 0) + 1,
+        completed_at: outcome.passed ? old?.completed_at || new Date().toISOString() : old?.completed_at || null,
+      };
+      updateDemoData({ ...demoData, progress: [...demoData.progress.filter((item) => !(item.level_id === selectedLevel.id && item.player_name === displayName)), row] });
+    } else {
+      const { data, error } = await supabase.rpc('submit_level_attempt', { p_level_id: selectedLevel.id, p_answer_ids: picked });
+      if (error) {
+        setBusy(false);
+        return setNotice(`La tentative n’a pas été enregistrée : ${error.message}`);
+      }
+      const row = Array.isArray(data) ? data[0] : data;
+      outcome = { score: row.score, total: row.total, passed: row.passed };
+      setRefreshVersion((version) => version + 1);
+    }
+    setResult(outcome);
+    setScreen('result');
+    setBusy(false);
+  }
+
+  async function togglePublished(quiz) {
+    setNotice('');
+    if (demo) {
+      updateDemoData({
+        ...demoData,
+        quizzes: demoData.quizzes.map((item) => item.id === quiz.id ? { ...item, published: !item.published } : item),
+      });
+      return;
+    }
+    const { error } = await supabase.from('quizzes').update({ published: !quiz.published }).eq('id', quiz.id);
+    if (error) setNotice(`Publication impossible : ${error.message}`);
+    else setRefreshVersion((version) => version + 1);
+  }
+
+  async function createQuiz(event) {
+    event.preventDefault();
+    setNotice('');
+    const valid = draft.title.trim() && draft.levels.length > 0 && draft.levels.every((level) =>
+      level.title.trim() && level.questions.length > 0 && level.questions.every((question) =>
+        question.prompt.trim() && question.answers.length >= 2 && question.answers.every((answer) => answer.text.trim()) &&
+        question.answers.filter((answer) => answer.correct).length === 1,
+      ),
+    );
+    if (!valid) return setNotice('Complétez chaque niveau et chaque question, avec une seule bonne réponse par question.');
+    setBusy(true);
+    if (demo) {
+      const quiz = {
+        id: crypto.randomUUID(),
+        title: draft.title.trim(),
+        description: draft.description.trim(),
+        category: draft.category.trim() || 'Culture générale',
+        published: false,
+        levels: draft.levels.map((level) => ({
+          id: crypto.randomUUID(),
+          title: level.title.trim(),
+          questions: level.questions.map((question) => ({
+            ...question,
+            id: crypto.randomUUID(),
+            answers: question.answers.map((answer) => ({ ...answer, id: crypto.randomUUID() })),
+          })),
+        })),
+      };
+      updateDemoData({ ...demoData, quizzes: [quiz, ...demoData.quizzes] });
+    } else {
+      const { error } = await supabase.rpc('create_quiz', {
+        p_quiz: {
+          title: draft.title.trim(),
+          description: draft.description.trim(),
+          category: draft.category.trim() || 'Culture générale',
+          levels: draft.levels,
+        },
+      });
+      if (error) {
+        setBusy(false);
+        return setNotice(`Le quiz n’a pas été créé : ${error.message}`);
+      }
+      setRefreshVersion((version) => version + 1);
+    }
+    setDraft({ title: '', description: '', category: '', levels: [emptyLevel()] });
+    setBusy(false);
+    setNotice('Quiz créé en brouillon. Vous pouvez le publier depuis la liste.');
+    setScreen('admin');
+  }
+
+  function updateDraftLevel(levelIndex, patch) {
+    setDraft((current) => ({ ...current, levels: current.levels.map((level, index) => index === levelIndex ? { ...level, ...patch } : level) }));
+  }
+
+  function updateDraftQuestion(levelIndex, questionIndexValue, patch) {
+    setDraft((current) => ({
+      ...current,
+      levels: current.levels.map((level, index) => index === levelIndex
+        ? { ...level, questions: level.questions.map((question, questionPosition) => questionPosition === questionIndexValue ? { ...question, ...patch } : question) }
+        : level),
+    }));
+  }
+
+  function updateDraftAnswer(levelIndex, questionIndexValue, answerIndex, patch) {
+    const level = draft.levels[levelIndex];
+    const question = level.questions[questionIndexValue];
+    const nextAnswers = question.answers.map((answer, index) => {
+      if (patch.correct) return { ...answer, correct: index === answerIndex };
+      return index === answerIndex ? { ...answer, ...patch } : answer;
+    });
+    updateDraftQuestion(levelIndex, questionIndexValue, { answers: nextAnswers });
+  }
+
+  function goHome() {
+    setScreen('home');
+    setSelectedQuiz(null);
+    setSelectedLevel(null);
+    setNotice('');
+  }
+
+  if (loading) {
+    return <main className="loading-screen"><span className="brand-mark">q</span><p>On prépare votre espace…</p></main>;
+  }
+
+  if (!user) {
+    return (
+      <main className="welcome">
+        <section className="welcome-art" aria-label="Bienvenue sur Quizclub">
+          <div className="welcome-brand"><span className="brand-mark">q</span><span>quizclub</span></div>
+          <div className="welcome-copy">
+            <p className="welcome-kicker"><span className="live-dot" /> Un terrain de jeu pour les idées</p>
+            <h1>La curiosité<br />fait son chemin.</h1>
+            <p>Des quiz à explorer, des niveaux à franchir et de nouvelles choses à retenir en route.</p>
+          </div>
+          <div className="orbit-note"><Icon name="spark" size={19} /><span>Le savoir aime<br />les détours.</span></div>
+          <div className="welcome-foot">Choisissez un sujet. Suivez votre élan.</div>
+          <span className="art-shape shape-one" /><span className="art-shape shape-two" /><span className="art-shape shape-three" />
+        </section>
+        <section className="welcome-form-wrap">
+          <div className="welcome-form">
+            <div className="mobile-brand"><span className="brand-mark">q</span><span>quizclub</span></div>
+            <p className="form-eyebrow">Votre espace de jeu</p>
+            <h2>{authMode === 'signup' ? 'Créer un compte' : 'Ravi de vous revoir'}</h2>
+            <p className="form-intro">Connectez-vous pour retrouver votre progression.</p>
+            <div className="account-tabs" role="tablist" aria-label="Type de compte">
+              <button type="button" role="tab" aria-selected={accountMode === 'player'} className={accountMode === 'player' ? 'active' : ''} onClick={() => { setAccountMode('player'); setAuthMode('login'); setNotice(''); }}>Joueur</button>
+              <button type="button" role="tab" aria-selected={accountMode === 'admin'} className={accountMode === 'admin' ? 'active' : ''} onClick={() => { setAccountMode('admin'); setAuthMode('login'); setNotice(''); }}>Administration</button>
+            </div>
+            <form onSubmit={signIn} className="auth-form">
+              {accountMode === 'player' ? (
+                <label>
+                  Votre nom
+                  <input name="username" value={name} onChange={(event) => setName(event.target.value)} placeholder="Ex. Camille Martin" autoComplete="username" required minLength={3} />
+                </label>
+              ) : (
+                <label>
+                  Adresse e-mail
+                  <input type="email" name="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="vous@exemple.fr" autoComplete="username" required />
+                </label>
+              )}
+              {!demo && <label>
+                Mot de passe
+                <input type="password" name="password" value={password} onChange={(event) => setPassword(event.target.value)} placeholder="8 caractères minimum" autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} required minLength={8} />
+              </label>}
+              {demo && <p className="preview-hint">{accountMode === 'admin' ? 'Aperçu local uniquement : cet accès admin n’est pas protégé.' : 'Aucun mot de passe n’est demandé dans l’aperçu local.'}</p>}
+              {notice && <p className="notice" role="alert">{notice}</p>}
+              <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? 'Un instant…' : authMode === 'signup' ? 'Créer mon compte' : 'Entrer dans mon espace'} <Icon name="arrow" size={18} /></button>
+            </form>
+            {accountMode === 'player' && !demo && <p className="auth-switch">{authMode === 'signup' ? 'Vous avez déjà un compte ?' : 'Nouveau sur Quizclub ?'} <button type="button" onClick={() => { setAuthMode(authMode === 'signup' ? 'login' : 'signup'); setNotice(''); }}>{authMode === 'signup' ? 'Se connecter' : 'Créer un compte'}</button></p>}
+            <p className="auth-privacy"><Icon name="lock" size={15} /> Votre progression reste liée à votre compte.</p>
+          </div>
+          <p className="site-caption">{demo ? 'Mode aperçu — les données restent sur cet appareil.' : 'Un compte joueur se crée avec un nom et un mot de passe.'}</p>
+        </section>
+      </main>
+    );
+  }
+
+  const levelForProgress = (progressRow) => levels.find((level) => level.id === progressRow.level_id);
+  const completedLevels = myProgress.filter((item) => item.completed_at);
+  const totalLevels = levels.filter((level) => visibleQuizzes.some((quiz) => quiz.id === level.quiz_id)).length;
+  const currentQuestion = questions[questionIndex];
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <button className="side-brand" onClick={goHome} aria-label="Quizclub, accueil"><span className="brand-mark">q</span><span>quizclub</span></button>
+        <div className="side-label">Votre espace</div>
+        <nav className="side-nav" aria-label="Navigation principale">
+          <button className={screen === 'home' ? 'selected' : ''} onClick={goHome}><Icon name="grid" /> Tableau de bord</button>
+          <button className={screen === 'library' ? 'selected' : ''} onClick={() => setScreen('library')}><Icon name="book" /> Tous les quiz</button>
+          {isAdmin && <button className={screen === 'admin' ? 'selected' : ''} onClick={() => setScreen('admin')}><Icon name="spark" /> Atelier admin</button>}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className="sidebar-note"><span className="note-star">✳</span><p>Un petit pas<br />compte aussi.</p></div>
+          <div className="profile-strip">
+            <div className="avatar">{displayName.slice(0, 1).toUpperCase()}</div>
+            <div className="profile-name"><strong>{displayName}</strong><span>{isAdmin ? 'Compte administrateur' : 'Espace joueur'}</span></div>
+            <button className="icon-button logout-button" onClick={signOut} aria-label="Se déconnecter"><Icon name="logout" size={18} /></button>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-content">
+        <header className="mobile-header">
+          <button className="side-brand" onClick={goHome}><span className="brand-mark">q</span><span>quizclub</span></button>
+          <button className="icon-button" onClick={signOut} aria-label="Se déconnecter"><Icon name="logout" /></button>
+        </header>
+        <nav className="mobile-tabs" aria-label="Navigation principale">
+          <button className={screen === 'home' ? 'selected' : ''} onClick={goHome}><Icon name="grid" size={18} /><span>Tableau</span></button>
+          <button className={['library', 'quiz', 'play', 'result'].includes(screen) ? 'selected' : ''} onClick={() => setScreen('library')}><Icon name="book" size={18} /><span>Quiz</span></button>
+          {isAdmin && <button className={screen === 'admin' ? 'selected' : ''} onClick={() => setScreen('admin')}><Icon name="spark" size={18} /><span>Atelier</span></button>}
+        </nav>
+
+        {notice && <div className="global-notice" role="alert"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Fermer">×</button></div>}
+
+        {screen === 'home' && (
+          <div className="page dashboard-page">
+            <div className="topline"><span>Tableau de bord</span><span className="today-label">{new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}</span></div>
+            <section className="dashboard-hero">
+              <div className="hero-text">
+                <p className="eyebrow">Bonjour {displayName.split(' ')[0]}</p>
+                <h1>Qu’est-ce qui<br />vous intrigue&nbsp;?</h1>
+                <p>Reprenez là où vous en étiez, ou choisissez une nouvelle piste à explorer.</p>
+                <button className="button button-dark" onClick={() => setScreen('library')}>Explorer les quiz <Icon name="arrow" size={18} /></button>
+              </div>
+              <div className="hero-drawing" aria-hidden="true">
+                <div className="drawing-sun" />
+                <div className="drawing-ring ring-a" /><div className="drawing-ring ring-b" />
+                <div className="drawing-dot dot-a" /><div className="drawing-dot dot-b" /><div className="drawing-dot dot-c" />
+                <span className="drawing-caption">la suite<br />vous attend</span>
+              </div>
+            </section>
+            <section className="stats-row" aria-label="Votre progression">
+              <div className="stat-item"><span className="stat-number">{completedLevels.length}<small>/{totalLevels}</small></span><span className="stat-label">niveaux terminés</span></div>
+              <div className="stat-item"><span className="stat-number">{myProgress.reduce((sum, item) => sum + (item.attempts || 0), 0)}</span><span className="stat-label">parties jouées</span></div>
+              <div className="stat-item stat-encouragement"><span className="stat-spark">✳</span><span className="stat-label">Chaque réponse<br />vous fait avancer.</span></div>
+            </section>
+            <section className="content-section">
+              <div className="section-heading"><div><p className="eyebrow">À votre rythme</p><h2>Reprendre l’exploration</h2></div><button className="text-button" onClick={() => setScreen('library')}>Voir tous les quiz <Icon name="arrow" size={16} /></button></div>
+              <QuizGrid quizzes={visibleQuizzes.slice(0, 3)} levels={levels} progress={myProgress} onSelect={openQuiz} />
+            </section>
+            <section className="continue-strip">
+              <div className="continue-symbol"><Icon name="spark" size={21} /></div>
+              <div><strong>Un nouveau sujet vous attend</strong><p>Il y a toujours quelque chose à découvrir.</p></div>
+              <button className="text-button" onClick={() => setScreen('library')}>Parcourir la bibliothèque <Icon name="arrow" size={16} /></button>
+            </section>
+          </div>
+        )}
+
+        {screen === 'library' && (
+          <div className="page">
+            <div className="topline"><button className="back-link" onClick={goHome}><Icon name="back" size={17} /> Retour au tableau</button></div>
+            <div className="page-heading"><p className="eyebrow">La bibliothèque</p><h1>Trouvez votre prochain sujet.</h1><p>Choisissez une porte d’entrée. Vous pourrez avancer niveau par niveau.</p></div>
+            <QuizGrid quizzes={visibleQuizzes} levels={levels} progress={myProgress} onSelect={openQuiz} />
+            {visibleQuizzes.length === 0 && <EmptyState text="Aucun quiz n’est encore publié. Revenez bientôt pour une nouvelle exploration." />}
+          </div>
+        )}
+
+        {screen === 'quiz' && selectedQuiz && (
+          <div className="page detail-page">
+            <div className="topline"><button className="back-link" onClick={() => setScreen('library')}><Icon name="back" size={17} /> Tous les quiz</button></div>
+            <section className={`quiz-detail-head ${categoryClass(selectedQuiz.category)}`}>
+              <p className="eyebrow">{selectedQuiz.category}</p><h1>{selectedQuiz.title}</h1><p>{selectedQuiz.description}</p>
+              <div className="detail-meta"><span>{levels.filter((level) => level.quiz_id === selectedQuiz.id).length} niveaux</span><span>Progressez à votre rythme</span></div>
+            </section>
+            <div className="level-list-heading"><div><p className="eyebrow">Le parcours</p><h2>À vous de jouer</h2></div><span className="level-count">{levels.filter((level) => level.quiz_id === selectedQuiz.id).length} étapes</span></div>
+            <div className="level-list">
+              {levels.filter((level) => level.quiz_id === selectedQuiz.id).map((level, index, list) => {
+                const row = myProgress.find((item) => item.level_id === level.id);
+                const previousDone = index === 0 || myProgress.some((item) => item.level_id === list[index - 1].id && item.completed_at);
+                const unlocked = isAdmin || previousDone;
+                return (
+                  <article className={`level-row ${!unlocked ? 'locked' : ''}`} key={level.id}>
+                    <div className={`level-marker ${row?.completed_at ? 'done' : ''}`}>{row?.completed_at ? <Icon name="check" size={17} /> : <span>{String(index + 1).padStart(2, '0')}</span>}</div>
+                    <div className="level-copy"><h3>{level.title}</h3><p>{row?.completed_at ? `Meilleur résultat : ${row.best_score} bonne${row.best_score > 1 ? 's' : ''} réponse${row.best_score > 1 ? 's' : ''}` : unlocked ? 'Prêt à commencer' : 'Terminez le niveau précédent pour continuer'}</p></div>
+                    <button className={unlocked ? 'button button-outline' : 'level-lock'} disabled={!unlocked || busy} onClick={() => startLevel(selectedQuiz, level)}>{unlocked ? row?.completed_at ? 'Rejouer' : 'Commencer' : <><Icon name="lock" size={16} /> Verrouillé</>}</button>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {screen === 'play' && currentQuestion && selectedLevel && (
+          <div className="page play-page">
+            <div className="topline"><button className="back-link" onClick={() => setScreen('quiz')}><Icon name="back" size={17} /> Quitter le niveau</button><span className="quiz-category-mini">{selectedQuiz?.category}</span></div>
+            <div className="play-progress"><span style={{ width: `${((questionIndex + 1) / questions.length) * 100}%` }} /></div>
+            <div className="play-heading"><p className="eyebrow">{selectedLevel.title}</p><span>Question {questionIndex + 1} sur {questions.length}</span></div>
+            <section className="question-panel">
+              <h1>{currentQuestion.prompt}</h1>
+              <div className="answer-list">
+                {currentQuestion.answers.map((answer, index) => (
+                  <button key={answer.id} aria-pressed={answers[currentQuestion.id] === answer.id} className={`answer-option ${answers[currentQuestion.id] === answer.id ? 'chosen' : ''}`} onClick={() => setAnswers((current) => ({ ...current, [currentQuestion.id]: answer.id }))}>
+                    <span className="answer-letter">{String.fromCharCode(65 + index)}</span><span>{answer.text || answer.answer_text}</span>
+                    {answers[currentQuestion.id] === answer.id && <Icon name="check" size={18} />}
+                  </button>
+                ))}
+              </div>
+              <div className="question-footer">
+                <span>{Object.keys(answers).length} réponse{Object.keys(answers).length > 1 ? 's' : ''} choisie{Object.keys(answers).length > 1 ? 's' : ''}</span>
+                {questionIndex < questions.length - 1
+                  ? <button className="button button-dark" disabled={!answers[currentQuestion.id]} onClick={() => setQuestionIndex((index) => index + 1)}>Question suivante <Icon name="arrow" size={18} /></button>
+                  : <button className="button button-dark" disabled={busy || !answers[currentQuestion.id]} onClick={finishLevel}>{busy ? 'Enregistrement…' : 'Terminer le niveau'} <Icon name="check" size={18} /></button>}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {screen === 'result' && result && (
+          <div className="page result-page">
+            <div className="result-mark">{result.passed ? <Icon name="check" size={31} /> : <Icon name="spark" size={31} />}</div>
+            <p className="eyebrow">{selectedLevel?.title}</p>
+            <h1>{result.passed ? 'Niveau terminé !' : 'Belle première étape.'}</h1>
+            <p className="result-copy">{result.passed ? 'Votre progression est enregistrée. Le prochain niveau est maintenant ouvert.' : 'Votre résultat est enregistré. Vous pouvez réessayer quand vous le souhaitez.'}</p>
+            <div className="score-display"><strong>{result.score}<span>/{result.total}</span></strong><span>bonnes réponses</span></div>
+            <div className="result-actions"><button className="button button-dark" onClick={() => setScreen('quiz')}>Continuer le parcours <Icon name="arrow" size={18} /></button><button className="text-button" onClick={goHome}>Retour au tableau</button></div>
+          </div>
+        )}
+
+        {screen === 'admin' && isAdmin && (
+          <div className="page admin-page">
+            <div className="topline"><span>Atelier admin</span><span className="admin-badge">{demo ? 'Aperçu local' : <><Icon name="lock" size={14} /> Accès protégé</>}</span></div>
+            <div className="page-heading"><p className="eyebrow">Votre atelier</p><h1>Donnez vie à un quiz.</h1><p>Composez les niveaux, écrivez les questions et choisissez les bonnes réponses.</p></div>
+            <section className="admin-publish-section">
+              <div className="section-heading"><div><p className="eyebrow">Bibliothèque</p><h2>Quiz existants</h2></div><span className="level-count">{quizzes.length} quiz</span></div>
+              {quizzes.length === 0 ? <EmptyState text="Créez votre premier quiz avec le formulaire ci-dessous." /> : (
+                <div className="admin-quiz-list">
+                  {quizzes.map((quiz) => (
+                    <div className="admin-quiz-row" key={quiz.id}>
+                      <div><span className="category-chip">{quiz.category}</span><h3>{quiz.title}</h3><p>{quiz.description || 'Aucune description pour le moment.'}</p></div>
+                      <div className="admin-quiz-actions"><span className={`publish-state ${quiz.published ? 'is-published' : ''}`}>{quiz.published ? 'Publié' : 'Brouillon'}</span><button className="button button-outline" onClick={() => togglePublished(quiz)}>{quiz.published ? 'Masquer' : 'Publier'}</button></div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <form className="quiz-builder" onSubmit={createQuiz}>
+              <div className="builder-heading"><div><p className="eyebrow">Nouvelle création</p><h2>Construire un quiz</h2></div><span className="draft-badge">Brouillon par défaut</span></div>
+              <div className="builder-basics">
+                <label>Titre du quiz<input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="Ex. Les grandes inventions" required /></label>
+                <label>Thème<input value={draft.category} onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value }))} placeholder="Ex. Histoire, nature, cinéma…" /></label>
+                <label className="full-field">Description<textarea value={draft.description} onChange={(event) => setDraft((current) => ({ ...current, description: event.target.value }))} placeholder="En quelques mots, qu’allez-vous découvrir ?" rows="2" /></label>
+              </div>
+              {draft.levels.map((level, levelIndex) => (
+                <section className="builder-level" key={`level-${levelIndex}`}>
+                  <div className="builder-level-title"><span className="level-marker">{String(levelIndex + 1).padStart(2, '0')}</span><label>Nom du niveau<input value={level.title} onChange={(event) => updateDraftLevel(levelIndex, { title: event.target.value })} placeholder={`Niveau ${levelIndex + 1}`} required /></label>
+                    {draft.levels.length > 1 && <button type="button" className="remove-button" onClick={() => setDraft((current) => ({ ...current, levels: current.levels.filter((_, index) => index !== levelIndex) }))}>Supprimer</button>}
+                  </div>
+                  {level.questions.map((question, questionIndexValue) => (
+                    <div className="builder-question" key={`question-${levelIndex}-${questionIndexValue}`}>
+                      <div className="builder-question-top"><strong>Question {questionIndexValue + 1}</strong>{level.questions.length > 1 && <button type="button" className="remove-button" onClick={() => updateDraftLevel(levelIndex, { questions: level.questions.filter((_, index) => index !== questionIndexValue) })}>Retirer</button>}</div>
+                      <label>Énoncé<textarea value={question.prompt} onChange={(event) => updateDraftQuestion(levelIndex, questionIndexValue, { prompt: event.target.value })} placeholder="Écrivez votre question…" required rows="2" /></label>
+                      <div className="builder-answers">
+                        {question.answers.map((answer, answerIndex) => (
+                          <label className={`builder-answer ${answer.correct ? 'correct' : ''}`} key={`answer-${answerIndex}`}>
+                            <input type="radio" name={`correct-${levelIndex}-${questionIndexValue}`} checked={answer.correct} onChange={() => updateDraftAnswer(levelIndex, questionIndexValue, answerIndex, { correct: true })} aria-label={`Définir la réponse ${answerIndex + 1} comme correcte`} />
+                            <input value={answer.text} onChange={(event) => updateDraftAnswer(levelIndex, questionIndexValue, answerIndex, { text: event.target.value })} placeholder={`Réponse ${answerIndex + 1}`} required />
+                            <span>{answer.correct ? 'Bonne réponse' : 'Choisir comme bonne réponse'}</span>
+                          </label>
+                        ))}
+                      </div>
+                      <label className="explanation-field">Explication après la réponse<textarea value={question.explanation} onChange={(event) => updateDraftQuestion(levelIndex, questionIndexValue, { explanation: event.target.value })} placeholder="Facultatif" rows="2" /></label>
+                    </div>
+                  ))}
+                  <button type="button" className="add-inline" onClick={() => updateDraftLevel(levelIndex, { questions: [...level.questions, emptyQuestion()] })}><Icon name="plus" size={16} /> Ajouter une question</button>
+                </section>
+              ))}
+              <button type="button" className="add-level" onClick={() => setDraft((current) => ({ ...current, levels: [...current.levels, emptyLevel()] }))}><Icon name="plus" size={17} /> Ajouter un niveau</button>
+              <div className="builder-submit"><span>Les bonnes réponses restent invisibles aux joueurs.</span><button className="button button-dark" disabled={busy}>{busy ? 'Création…' : 'Créer le quiz'} <Icon name="arrow" size={18} /></button></div>
+            </form>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+function categoryClass(category = '') {
+  const name = category.toLowerCase();
+  if (name.includes('nature') || name.includes('science')) return 'category-green';
+  if (name.includes('culture') || name.includes('cinéma') || name.includes('art')) return 'category-lilac';
+  return 'category-blue';
+}
+
+function QuizGrid({ quizzes, levels, progress, onSelect }) {
+  if (!quizzes.length) return <EmptyState text="La bibliothèque se remplit peu à peu. Revenez bientôt pour de nouveaux quiz." />;
+  return (
+    <div className="quiz-grid">
+      {quizzes.map((quiz, index) => {
+        const quizLevels = levels.filter((level) => level.quiz_id === quiz.id);
+        const completed = quizLevels.filter((level) => progress.some((row) => row.level_id === level.id && row.completed_at)).length;
+        const pct = quizLevels.length ? Math.round((completed / quizLevels.length) * 100) : 0;
+        return (
+          <button className={`quiz-card ${categoryClass(quiz.category)}`} key={quiz.id} onClick={() => onSelect(quiz)}>
+            <div className="card-art"><span className={`card-symbol symbol-${index % 3}`}>{index % 3 === 0 ? '✳' : index % 3 === 1 ? '◌' : '✣'}</span><span className="card-category">{quiz.category}</span><span className="card-arrow"><Icon name="arrow" size={18} /></span></div>
+            <div className="card-content"><h3>{quiz.title}</h3><p>{quiz.description}</p><div className="card-progress"><div className="progress-track"><span style={{ width: `${pct}%` }} /></div><span>{completed}/{quizLevels.length} niveau{quizLevels.length > 1 ? 'x' : ''}</span></div></div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function EmptyState({ text }) {
+  return <div className="empty-state"><span className="empty-mark">✳</span><p>{text}</p></div>;
+}

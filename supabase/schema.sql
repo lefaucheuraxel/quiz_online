@@ -1,0 +1,386 @@
+create extension if not exists pgcrypto;
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  display_name text not null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.admin_users (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.quizzes (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text not null default '',
+  category text not null default 'Culture générale',
+  published boolean not null default false,
+  created_by uuid references auth.users (id) on delete set null,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.quiz_levels (
+  id uuid primary key default gen_random_uuid(),
+  quiz_id uuid not null references public.quizzes (id) on delete cascade,
+  title text not null,
+  sort_order integer not null,
+  unique (quiz_id, sort_order)
+);
+
+create table if not exists public.questions (
+  id uuid primary key default gen_random_uuid(),
+  level_id uuid not null references public.quiz_levels (id) on delete cascade,
+  prompt text not null,
+  explanation text not null default '',
+  sort_order integer not null,
+  unique (level_id, sort_order)
+);
+
+create table if not exists public.answers (
+  id uuid primary key default gen_random_uuid(),
+  question_id uuid not null references public.questions (id) on delete cascade,
+  answer_text text not null,
+  sort_order integer not null,
+  unique (question_id, sort_order)
+);
+
+create table if not exists public.answer_keys (
+  answer_id uuid primary key references public.answers (id) on delete cascade
+);
+
+create table if not exists public.player_progress (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  level_id uuid not null references public.quiz_levels (id) on delete cascade,
+  last_score integer not null default 0,
+  best_score integer not null default 0,
+  attempts integer not null default 0,
+  completed_at timestamptz,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, level_id)
+);
+
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.admin_users where user_id = (select auth.uid())
+  );
+$$;
+
+create or replace function public.create_profile_for_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.profiles (id, display_name)
+  values (
+    new.id,
+    coalesce(nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''), split_part(new.email, '@', 1))
+  )
+  on conflict (id) do nothing;
+  return new;
+end;
+$$;
+
+drop trigger if exists create_profile_after_signup on auth.users;
+create trigger create_profile_after_signup
+  after insert on auth.users
+  for each row execute procedure public.create_profile_for_new_user();
+
+alter table public.profiles enable row level security;
+alter table public.admin_users enable row level security;
+alter table public.quizzes enable row level security;
+alter table public.quiz_levels enable row level security;
+alter table public.questions enable row level security;
+alter table public.answers enable row level security;
+alter table public.answer_keys enable row level security;
+alter table public.player_progress enable row level security;
+
+drop policy if exists "Players read their profile" on public.profiles;
+create policy "Players read their profile"
+  on public.profiles for select to authenticated
+  using (id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists "Players update their profile" on public.profiles;
+create policy "Players update their profile"
+  on public.profiles for update to authenticated
+  using (id = (select auth.uid()))
+  with check (id = (select auth.uid()));
+
+drop policy if exists "Admins read admin list" on public.admin_users;
+create policy "Admins read admin list"
+  on public.admin_users for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_admin()));
+
+drop policy if exists "Read published quizzes or admin quizzes" on public.quizzes;
+create policy "Read published quizzes or admin quizzes"
+  on public.quizzes for select to authenticated
+  using (published or (select public.is_admin()));
+drop policy if exists "Admins create quizzes" on public.quizzes;
+create policy "Admins create quizzes"
+  on public.quizzes for insert to authenticated
+  with check ((select public.is_admin()));
+drop policy if exists "Admins update quizzes" on public.quizzes;
+create policy "Admins update quizzes"
+  on public.quizzes for update to authenticated
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
+
+drop policy if exists "Read levels for visible quizzes" on public.quiz_levels;
+create policy "Read levels for visible quizzes"
+  on public.quiz_levels for select to authenticated
+  using (
+    (select public.is_admin()) or exists (
+      select 1 from public.quizzes q where q.id = quiz_id and q.published
+    )
+  );
+drop policy if exists "Admins manage levels" on public.quiz_levels;
+create policy "Admins manage levels"
+  on public.quiz_levels for all to authenticated
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
+
+drop policy if exists "Read questions for visible quizzes" on public.questions;
+create policy "Read questions for visible quizzes"
+  on public.questions for select to authenticated
+  using (
+    (select public.is_admin()) or exists (
+      select 1 from public.quiz_levels l
+      join public.quizzes q on q.id = l.quiz_id
+      where l.id = level_id and q.published
+    )
+  );
+drop policy if exists "Admins manage questions" on public.questions;
+create policy "Admins manage questions"
+  on public.questions for all to authenticated
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
+
+drop policy if exists "Read answers for visible quizzes" on public.answers;
+create policy "Read answers for visible quizzes"
+  on public.answers for select to authenticated
+  using (
+    (select public.is_admin()) or exists (
+      select 1 from public.questions question
+      join public.quiz_levels level on level.id = question.level_id
+      join public.quizzes quiz on quiz.id = level.quiz_id
+      where question.id = question_id and quiz.published
+    )
+  );
+drop policy if exists "Admins manage answers" on public.answers;
+create policy "Admins manage answers"
+  on public.answers for all to authenticated
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
+
+drop policy if exists "Admins read answer keys" on public.answer_keys;
+create policy "Admins read answer keys"
+  on public.answer_keys for select to authenticated
+  using ((select public.is_admin()));
+drop policy if exists "Admins manage answer keys" on public.answer_keys;
+create policy "Admins manage answer keys"
+  on public.answer_keys for all to authenticated
+  using ((select public.is_admin()))
+  with check ((select public.is_admin()));
+
+drop policy if exists "Players read their progress" on public.player_progress;
+create policy "Players read their progress"
+  on public.player_progress for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_admin()));
+
+create or replace function public.create_quiz(p_quiz jsonb)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_quiz_id uuid;
+  v_level jsonb;
+  v_question jsonb;
+  v_answer jsonb;
+  v_level_id uuid;
+  v_question_id uuid;
+  v_answer_id uuid;
+  v_level_order integer := 0;
+  v_question_order integer;
+  v_answer_order integer;
+  v_correct_count integer;
+begin
+  if not (select public.is_admin()) then
+    raise exception 'Administrator access required';
+  end if;
+  if nullif(trim(p_quiz ->> 'title'), '') is null
+    or jsonb_typeof(p_quiz -> 'levels') <> 'array'
+    or jsonb_array_length(p_quiz -> 'levels') = 0 then
+    raise exception 'A title and at least one level are required';
+  end if;
+
+  insert into public.quizzes (title, description, category, created_by)
+  values (
+    trim(p_quiz ->> 'title'),
+    coalesce(p_quiz ->> 'description', ''),
+    coalesce(nullif(trim(p_quiz ->> 'category'), ''), 'Culture générale'),
+    auth.uid()
+  )
+  returning id into v_quiz_id;
+
+  for v_level in select value from jsonb_array_elements(p_quiz -> 'levels')
+  loop
+    if nullif(trim(v_level ->> 'title'), '') is null
+      or jsonb_typeof(v_level -> 'questions') <> 'array'
+      or jsonb_array_length(v_level -> 'questions') = 0 then
+      raise exception 'Each level needs a title and at least one question';
+    end if;
+    insert into public.quiz_levels (quiz_id, title, sort_order)
+    values (v_quiz_id, trim(v_level ->> 'title'), v_level_order)
+    returning id into v_level_id;
+    v_level_order := v_level_order + 1;
+    v_question_order := 0;
+
+    for v_question in select value from jsonb_array_elements(v_level -> 'questions')
+    loop
+      if nullif(trim(v_question ->> 'prompt'), '') is null
+        or jsonb_typeof(v_question -> 'answers') <> 'array'
+        or jsonb_array_length(v_question -> 'answers') < 2 then
+        raise exception 'Each question needs text and at least two answers';
+      end if;
+      select count(*) into v_correct_count
+      from jsonb_array_elements(v_question -> 'answers') item
+      where coalesce((item ->> 'correct')::boolean, false);
+      if v_correct_count <> 1 then
+        raise exception 'Each question must have exactly one correct answer';
+      end if;
+
+      insert into public.questions (level_id, prompt, explanation, sort_order)
+      values (
+        v_level_id,
+        trim(v_question ->> 'prompt'),
+        coalesce(v_question ->> 'explanation', ''),
+        v_question_order
+      )
+      returning id into v_question_id;
+      v_question_order := v_question_order + 1;
+      v_answer_order := 0;
+      for v_answer in select value from jsonb_array_elements(v_question -> 'answers')
+      loop
+        if nullif(trim(v_answer ->> 'text'), '') is null then
+          raise exception 'Answer text cannot be empty';
+        end if;
+        insert into public.answers (question_id, answer_text, sort_order)
+        values (v_question_id, trim(v_answer ->> 'text'), v_answer_order)
+        returning id into v_answer_id;
+        if coalesce((v_answer ->> 'correct')::boolean, false) then
+          insert into public.answer_keys (answer_id) values (v_answer_id);
+        end if;
+        v_answer_order := v_answer_order + 1;
+      end loop;
+    end loop;
+  end loop;
+  return v_quiz_id;
+end;
+$$;
+
+create or replace function public.submit_level_attempt(
+  p_level_id uuid,
+  p_answer_ids uuid[]
+)
+returns table (score integer, total integer, passed boolean)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user_id uuid := auth.uid();
+  v_question_count integer;
+  v_answered_questions integer;
+  v_score integer;
+  v_passed boolean;
+begin
+  if v_user_id is null then
+    raise exception 'Sign in before submitting an attempt';
+  end if;
+  if not exists (
+    select 1 from public.quiz_levels level
+    join public.quizzes quiz on quiz.id = level.quiz_id
+    where level.id = p_level_id and quiz.published
+  ) then
+    raise exception 'This level is not available';
+  end if;
+  if not (select public.is_admin()) and exists (
+    select 1
+    from public.quiz_levels current_level
+    join public.quiz_levels previous_level
+      on previous_level.quiz_id = current_level.quiz_id
+      and previous_level.sort_order < current_level.sort_order
+    where current_level.id = p_level_id
+      and not exists (
+        select 1 from public.player_progress previous_progress
+        where previous_progress.user_id = v_user_id
+          and previous_progress.level_id = previous_level.id
+          and previous_progress.completed_at is not null
+      )
+  ) then
+    raise exception 'Complete the previous level first';
+  end if;
+
+  select count(*) into v_question_count
+  from public.questions question where question.level_id = p_level_id;
+  if v_question_count = 0 or coalesce(cardinality(p_answer_ids), 0) <> v_question_count then
+    raise exception 'Submit exactly one answer for every question';
+  end if;
+
+  select count(distinct answer.question_id) into v_answered_questions
+  from public.answers answer
+  join public.questions question on question.id = answer.question_id
+  where question.level_id = p_level_id and answer.id = any(p_answer_ids);
+  if v_answered_questions <> v_question_count then
+    raise exception 'One or more answers do not belong to this level';
+  end if;
+
+  select count(*) into v_score
+  from public.answers answer
+  join public.answer_keys answer_key on answer_key.answer_id = answer.id
+  where answer.id = any(p_answer_ids);
+  v_passed := v_score * 100 >= v_question_count * 70;
+
+  insert into public.player_progress (
+    user_id, level_id, last_score, best_score, attempts, completed_at, updated_at
+  )
+  values (
+    v_user_id, p_level_id, v_score, v_score, 1,
+    case when v_passed then now() else null end, now()
+  )
+  on conflict (user_id, level_id) do update set
+    last_score = excluded.last_score,
+    best_score = greatest(player_progress.best_score, excluded.best_score),
+    attempts = player_progress.attempts + 1,
+    completed_at = coalesce(player_progress.completed_at, excluded.completed_at),
+    updated_at = now();
+
+  return query select v_score, v_question_count, v_passed;
+end;
+$$;
+
+revoke all on function public.create_quiz(jsonb) from public, anon;
+revoke all on function public.submit_level_attempt(uuid, uuid[]) from public, anon;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+grant execute on function public.create_quiz(jsonb) to authenticated;
+grant execute on function public.submit_level_attempt(uuid, uuid[]) to authenticated;
+
+grant select, update on public.profiles to authenticated;
+grant select on public.admin_users to authenticated;
+grant select, insert, update on public.quizzes to authenticated;
+grant select, insert, update, delete on public.quiz_levels to authenticated;
+grant select, insert, update, delete on public.questions to authenticated;
+grant select, insert, update, delete on public.answers to authenticated;
+grant select, insert, update, delete on public.answer_keys to authenticated;
+grant select on public.player_progress to authenticated;
