@@ -65,7 +65,7 @@ L’URL doit ressembler à `https://votre-projet.supabase.co`. Ne lui ajoutez pa
 4. Collez le SQL dans l’éditeur Supabase et cliquez **Run**.
 5. Vérifiez qu’aucune erreur n’est affichée.
 
-Ce script crée les profils, les quiz, les niveaux, les questions, les choix de réponse, les réponses correctes, la progression, l’historique des réponses individuelles et les tables/fonctions des sessions en direct. Il active aussi les règles RLS et les fonctions qui protègent l’administration et calculent les scores. Il ajoute les tables de session à Supabase Realtime lorsqu’elles ne le sont pas déjà. Il crée le bucket public `quiz-illustrations` : seuls les admins peuvent y envoyer des images; les illustrations de quiz sont lisibles par les joueurs. Il peut être réexécuté pour recréer ses politiques et fonctions.
+Ce script crée les profils, les quiz, les niveaux, les questions, les choix de réponse, les réponses correctes, la progression, l’historique des réponses individuelles et les tables/fonctions des sessions en direct. Il active aussi les règles RLS et les fonctions qui protègent l’administration, calculent les scores et gèrent les profils. Il ajoute les tables de session à Supabase Realtime lorsqu’elles ne le sont pas déjà. Il crée le bucket public `quiz-illustrations` : seuls les admins peuvent y envoyer des images; les illustrations de quiz sont lisibles par les joueurs. Il peut être réexécuté pour recréer ses politiques et fonctions.
 
 ## 5. Configurer la connexion des joueurs
 
@@ -198,6 +198,7 @@ Le fichier [`vercel.json`](./vercel.json) configure le retour vers l’applicati
 - Après chaque niveau, le joueur voit sa réponse, la bonne réponse si nécessaire et l’explication de la question.
 - Dans **Détails** sur un quiz, l’admin consulte les participants uniques et les pourcentages de réponses cumulés entre tentatives classiques et sessions en direct. Il peut aussi rouvrir les résultats de chaque session.
 - L’admin peut supprimer un quiz ou une session. Supprimer un quiz supprime aussi ses niveaux, tentatives, progression et sessions liées; une confirmation est demandée.
+- Dans **Profils joueurs**, l’admin voit les comptes, leur date de création et leur dernière activité (connexion, progression, tentative ou participation à une session). Il peut sélectionner des joueurs pour les supprimer ou choisir un seuil d’inactivité en jours; le seuil par défaut est de 90 jours. Les comptes administrateurs et le compte admin connecté ne peuvent pas être supprimés depuis ces actions. La suppression d’un joueur efface aussi ses données liées et est définitive.
 - Les administrateurs peuvent créer des sessions avec un quiz publié et suivre les participants, leurs réponses et le pourcentage de progression. En mode Kahoot, l’hôte ferme chaque question et contrôle le passage à la suivante.
 - Les changements envoyés sur `main` déclenchent un nouveau déploiement Vercel. Les autres branches peuvent produire des déploiements de prévisualisation.
 

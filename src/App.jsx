@@ -173,6 +173,7 @@ function Icon({ name, size = 20 }) {
     plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
     back: <><path d="m15 18-6-6 6-6" /><path d="M9 12h12" /></>,
     spark: <><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" /></>,
+    users: <><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="10" cy="7" r="4" /><path d="M20 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></>,
   };
   return <svg {...common}>{paths[name] || paths.spark}</svg>;
 }
@@ -191,6 +192,10 @@ export default function App() {
   const [progress, setProgress] = useState([]);
   const [hostedSessions, setHostedSessions] = useState([]);
   const [joinedSessions, setJoinedSessions] = useState([]);
+  const [adminProfiles, setAdminProfiles] = useState([]);
+  const [selectedProfileIds, setSelectedProfileIds] = useState([]);
+  const [inactiveDays, setInactiveDays] = useState('90');
+  const [profilesLoading, setProfilesLoading] = useState(false);
   const [liveSessionId, setLiveSessionId] = useState(null);
   const [joinCode, setJoinCode] = useState('');
   const [sessionQuizId, setSessionQuizId] = useState('');
@@ -462,6 +467,58 @@ export default function App() {
       return;
     }
     setQuizAnalytics(data);
+  }
+
+  async function loadAdminProfiles() {
+    if (demo) return;
+    setProfilesLoading(true);
+    const { data, error } = await supabase.rpc('admin_list_profiles');
+    setProfilesLoading(false);
+    if (error) {
+      setAdminProfiles([]);
+      setNotice(`Impossible de charger les profils : ${error.message}`);
+      return;
+    }
+    setAdminProfiles(data || []);
+  }
+
+  async function deleteSelectedProfiles() {
+    const deletableIds = selectedProfileIds.filter((id) =>
+      id !== user?.id && adminProfiles.some((profile) => profile.user_id === id && !profile.is_admin),
+    );
+    if (deletableIds.length === 0) return setNotice('Sélectionnez au moins un profil joueur à supprimer.');
+    const confirmed = window.confirm(`Supprimer définitivement ${deletableIds.length} profil${deletableIds.length > 1 ? 's' : ''} sélectionné${deletableIds.length > 1 ? 's' : ''} ? Leur progression et leurs réponses seront également supprimées.`);
+    if (!confirmed) return;
+    setBusy(true);
+    setNotice('');
+    const { data, error } = await supabase.rpc('admin_delete_profiles', { p_user_ids: deletableIds });
+    setBusy(false);
+    if (error) return setNotice(`Les profils n’ont pas été supprimés : ${error.message}`);
+    setSelectedProfileIds([]);
+    setNotice(`${data} profil${data === 1 ? '' : 's'} supprimé${data === 1 ? '' : 's'}.`);
+    await loadAdminProfiles();
+  }
+
+  async function deleteInactiveProfiles() {
+    const days = Number(inactiveDays);
+    if (!Number.isInteger(days) || days < 1 || days > 36500) {
+      return setNotice('Indiquez un nombre entier de jours compris entre 1 et 36500.');
+    }
+    const cutoff = Date.now() - days * 24 * 60 * 60 * 1000;
+    const eligibleCount = adminProfiles.filter((profile) =>
+      !profile.is_admin && profile.user_id !== user?.id && new Date(profile.last_active_at).getTime() < cutoff,
+    ).length;
+    if (eligibleCount === 0) return setNotice(`Aucun profil joueur n’est inactif depuis plus de ${days} jours.`);
+    const confirmed = window.confirm(`Supprimer les ${eligibleCount} profil${eligibleCount > 1 ? 's' : ''} joueur${eligibleCount > 1 ? 's' : ''} inactif${eligibleCount > 1 ? 's' : ''} depuis plus de ${days} jours ? Leur progression et leurs réponses seront également supprimées.`);
+    if (!confirmed) return;
+    setBusy(true);
+    setNotice('');
+    const { data, error } = await supabase.rpc('admin_delete_inactive_profiles', { p_inactive_days: days });
+    setBusy(false);
+    if (error) return setNotice(`Le nettoyage des profils a échoué : ${error.message}`);
+    setSelectedProfileIds([]);
+    setNotice(`${data} profil${data === 1 ? '' : 's'} inactif${data === 1 ? '' : 's'} supprimé${data === 1 ? '' : 's'}.`);
+    await loadAdminProfiles();
   }
 
   async function openQuizAnalytics(quiz) {
@@ -757,6 +814,7 @@ export default function App() {
           <button className={screen === 'home' ? 'selected' : ''} onClick={goHome}><Icon name="grid" /> Tableau de bord</button>
           <button className={screen === 'library' ? 'selected' : ''} onClick={() => setScreen('library')}><Icon name="book" /> Tous les quiz</button>
           {isAdmin && <button className={screen === 'admin' ? 'selected' : ''} onClick={() => setScreen('admin')}><Icon name="spark" /> Atelier admin</button>}
+          {isAdmin && !demo && <button className={screen === 'admin-profiles' ? 'selected' : ''} onClick={() => { setScreen('admin-profiles'); loadAdminProfiles(); }}><Icon name="users" /> Profils joueurs</button>}
         </nav>
         <div className="sidebar-bottom">
           <div className="sidebar-note"><span className="note-star">✳</span><p>Un petit pas<br />compte aussi.</p></div>
@@ -777,6 +835,7 @@ export default function App() {
           <button className={screen === 'home' ? 'selected' : ''} onClick={goHome}><Icon name="grid" size={18} /><span>Tableau</span></button>
           <button className={['library', 'quiz', 'play', 'result'].includes(screen) ? 'selected' : ''} onClick={() => setScreen('library')}><Icon name="book" size={18} /><span>Quiz</span></button>
           {isAdmin && <button className={screen === 'admin' ? 'selected' : ''} onClick={() => setScreen('admin')}><Icon name="spark" size={18} /><span>Atelier</span></button>}
+          {isAdmin && !demo && <button className={screen === 'admin-profiles' ? 'selected' : ''} onClick={() => { setScreen('admin-profiles'); loadAdminProfiles(); }}><Icon name="users" size={18} /><span>Profils</span></button>}
         </nav>
 
         {notice && <div className="global-notice" role="alert"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Fermer">×</button></div>}
@@ -932,6 +991,47 @@ export default function App() {
           </Suspense>
         )}
 
+        {screen === 'admin-profiles' && isAdmin && !demo && (
+          <div className="page admin-profiles-page">
+            <div className="topline"><button className="back-link" onClick={() => setScreen('admin')}><Icon name="back" size={17} /> Atelier admin</button><span className="admin-badge"><Icon name="lock" size={14} /> Accès protégé</span></div>
+            <div className="page-heading"><p className="eyebrow">Gestion des comptes</p><h1>Profils joueurs</h1><p>Consultez les dates d’activité, supprimez des profils sélectionnés ou nettoyez les comptes inactifs.</p></div>
+            <section className="profile-cleanup-panel">
+              <div><p className="eyebrow">Suppression groupée</p><h2>Supprimer les comptes inactifs</h2><p>L’activité comprend la dernière connexion et les actions enregistrées dans les quiz et les sessions.</p></div>
+              <div className="profile-cleanup-actions">
+                <label>Inactif depuis plus de <span><input type="number" min="1" max="36500" step="1" value={inactiveDays} onChange={(event) => setInactiveDays(event.target.value)} /> jours</span></label>
+                <button className="button button-danger" disabled={busy || profilesLoading || !Number.isInteger(Number(inactiveDays)) || Number(inactiveDays) < 1 || Number(inactiveDays) > 36500} onClick={deleteInactiveProfiles}>Supprimer les profils inactifs</button>
+              </div>
+            </section>
+            <section className="profile-admin-section">
+              <div className="section-heading profile-admin-heading">
+                <div><p className="eyebrow">Comptes enregistrés</p><h2>{adminProfiles.length} profil{adminProfiles.length === 1 ? '' : 's'}</h2></div>
+                <div className="profile-admin-actions">
+                  <button className="button button-outline" disabled={profilesLoading || busy} onClick={loadAdminProfiles}>{profilesLoading ? 'Chargement…' : 'Actualiser'}</button>
+                  <button className="button button-danger" disabled={busy || profilesLoading || selectedProfileIds.length === 0} onClick={deleteSelectedProfiles}>Supprimer la sélection ({selectedProfileIds.length})</button>
+                </div>
+              </div>
+              {profilesLoading ? <div className="empty-state"><p>Chargement des profils…</p></div> : adminProfiles.length === 0 ? <EmptyState text="Aucun profil à afficher." /> : (
+                <div className="profile-table-wrap">
+                  <table className="profile-table">
+                    <thead><tr><th scope="col">Profil</th><th scope="col">Créé le</th><th scope="col">Dernière activité</th><th scope="col">Suppression</th></tr></thead>
+                    <tbody>{adminProfiles.map((profile) => {
+                      const isCurrentUser = profile.user_id === user.id;
+                      const selected = selectedProfileIds.includes(profile.user_id);
+                      const inactiveForDays = profileInactiveDays(profile.last_active_at);
+                      return <tr key={profile.user_id}>
+                        <td><strong>{profile.display_name || 'Sans nom'}</strong><span>{profile.is_admin ? `Administrateur${isCurrentUser ? ' · vous' : ''}` : 'Joueur'}</span></td>
+                        <td>{formatProfileDate(profile.created_at)}</td>
+                        <td><strong>{formatProfileDate(profile.last_active_at)}</strong><span>{inactiveForDays === 0 ? 'Actif aujourd’hui' : `Inactif depuis ${inactiveForDays} jour${inactiveForDays === 1 ? '' : 's'}`}</span></td>
+                        <td><label className="profile-select"><input type="checkbox" checked={selected} disabled={busy || profile.is_admin || isCurrentUser} onChange={(event) => setSelectedProfileIds((current) => event.target.checked ? [...new Set([...current, profile.user_id])] : current.filter((id) => id !== profile.user_id))} />{profile.is_admin ? 'Protégé' : isCurrentUser ? 'Compte actuel' : 'Sélectionner'}</label></td>
+                      </tr>;
+                    })}</tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
         {screen === 'admin' && isAdmin && (
           <div className="page admin-page">
             <div className="topline"><span>Atelier admin</span><span className="admin-badge">{demo ? 'Aperçu local' : <><Icon name="lock" size={14} /> Accès protégé</>}</span></div>
@@ -1037,4 +1137,14 @@ function QuizGrid({ quizzes, levels, progress, onSelect }) {
 
 function EmptyState({ text }) {
   return <div className="empty-state"><span className="empty-mark">✳</span><p>{text}</p></div>;
+}
+
+function formatProfileDate(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? 'Date inconnue' : new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }).format(date);
+}
+
+function profileInactiveDays(value) {
+  const timestamp = new Date(value).getTime();
+  return Number.isNaN(timestamp) ? 0 : Math.max(0, Math.floor((Date.now() - timestamp) / (24 * 60 * 60 * 1000)));
 }

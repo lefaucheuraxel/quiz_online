@@ -259,6 +259,30 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .admin-quiz-actions .button, .session-row-actions .button { min-height: 35px; font-size: 10px; }
 .button-danger { border-color: #e7c9c1; background: #fff7f3; color: #a34f43; }
 .button-danger:hover:not(:disabled) { background: #f9e9e3; }
+.admin-profiles-page .page-heading { margin-bottom: 27px; }
+.profile-cleanup-panel { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-bottom: 34px; padding: 21px 23px; border: 1px solid #dce5df; border-radius: 8px; background: #edf2eb; }
+.profile-cleanup-panel h2 { margin: 0; font: 700 17px/1.3 'Manrope', sans-serif; }
+.profile-cleanup-panel > div:first-child > p:last-child { max-width: 470px; margin: 7px 0 0; color: #718187; font-size: 11px; line-height: 1.5; }
+.profile-cleanup-panel .eyebrow { margin-bottom: 7px; color: #809096; font-size: 10px; }
+.profile-cleanup-actions { display: grid; flex: 0 0 auto; gap: 10px; }
+.profile-cleanup-actions label { display: flex; align-items: center; gap: 5px; color: #536a70; font-size: 11px; font-weight: 600; }
+.profile-cleanup-actions label > span { display: inline-flex; align-items: center; gap: 5px; }
+.profile-cleanup-actions input { width: 75px; padding: 8px 9px; border: 1px solid #d6e0db; border-radius: 5px; background: white; color: var(--ink); }
+.profile-admin-section { margin-bottom: 36px; }
+.profile-admin-heading { align-items: center; }
+.profile-admin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.profile-admin-actions .button, .profile-cleanup-actions .button { min-height: 37px; font-size: 11px; }
+.profile-table-wrap { width: 100%; overflow-x: auto; border-top: 1px solid var(--line); }
+.profile-table { width: 100%; min-width: 650px; border-collapse: collapse; text-align: left; font-size: 11px; }
+.profile-table th { padding: 11px 12px; border-bottom: 1px solid #dfe7e1; color: #829195; font-size: 10px; font-weight: 700; }
+.profile-table td { padding: 12px; border-bottom: 1px solid #e6ece7; color: #536a70; }
+.profile-table td:first-child { min-width: 180px; }
+.profile-table td strong, .profile-table td span { display: block; }
+.profile-table td strong { color: #263f49; font-weight: 700; }
+.profile-table td span { margin-top: 4px; color: #829195; font-size: 10px; }
+.profile-select { display: inline-flex; align-items: center; gap: 7px; color: #62777d; white-space: nowrap; cursor: pointer; }
+.profile-select input { width: 15px; height: 15px; margin: 0; accent-color: #789749; }
+.profile-select input:disabled { cursor: not-allowed; }
 .session-row-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
 .analytics-page .page-heading { margin-top: 32px; }
 .analytics-summary { display: flex; align-items: center; gap: 22px; margin: 0 0 33px; padding: 18px 21px; border: 1px solid #dce5df; border-radius: 7px; background: #eaf0e8; }
@@ -520,6 +544,10 @@ button:disabled { cursor: not-allowed; opacity: .56; }
   .review-answer { align-items: flex-start; flex-direction: column; gap: 4px; }
   .review-answer > strong { text-align: left; }
   .admin-page .page-heading { margin-top: 27px; }
+  .profile-cleanup-panel { align-items: stretch; flex-direction: column; gap: 16px; padding: 16px; }
+  .profile-admin-heading { align-items: flex-start; flex-direction: column; }
+  .profile-admin-actions { width: 100%; }
+  .profile-admin-actions .button { flex: 1 1 auto; }
   .admin-quiz-row { align-items: flex-start; flex-direction: column; gap: 12px; padding: 17px 0; }
   .admin-quiz-actions { width: 100%; justify-content: flex-start; gap: 7px; }
   .session-row-actions { align-items: flex-end; flex-direction: column; }

@@ -1092,8 +1092,144 @@ begin
 end;
 $$;
 
+create or replace function public.admin_list_profiles()
+returns table (
+  user_id uuid,
+  display_name text,
+  created_at timestamptz,
+  last_active_at timestamptz,
+  is_admin boolean
+)
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+begin
+  if auth.uid() is null or not public.is_admin() then
+    raise exception 'Administrator access required';
+  end if;
+
+  return query
+  select
+    account.id,
+    coalesce(profile.display_name, split_part(coalesce(account.email, ''), '@', 1)),
+    account.created_at,
+    greatest(
+      account.created_at,
+      coalesce(account.last_sign_in_at, account.created_at),
+      coalesce(activity.last_activity, account.created_at)
+    ),
+    exists (
+      select 1 from public.admin_users admin where admin.user_id = account.id
+    )
+  from auth.users account
+  left join public.profiles profile on profile.id = account.id
+  left join lateral (
+    select max(user_activity.activity_at) as last_activity
+    from (
+      select progress.updated_at as activity_at
+      from public.player_progress progress
+      where progress.user_id = account.id
+      union all
+      select attempt.created_at
+      from public.player_level_attempts attempt
+      where attempt.user_id = account.id
+      union all
+      select participant.joined_at
+      from public.quiz_session_participants participant
+      where participant.user_id = account.id
+      union all
+      select answer.answered_at
+      from public.quiz_session_answers answer
+      where answer.user_id = account.id
+      union all
+      select session.created_at
+      from public.quiz_sessions session
+      where session.host_id = account.id
+      union all
+      select session.started_at
+      from public.quiz_sessions session
+      where session.host_id = account.id
+      union all
+      select session.finished_at
+      from public.quiz_sessions session
+      where session.host_id = account.id
+    ) user_activity
+  ) activity on true
+  order by account.created_at desc;
+end;
+$$;
+
+create or replace function public.admin_delete_profiles(p_user_ids uuid[])
+returns integer
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_deleted_count integer;
+begin
+  if auth.uid() is null or not public.is_admin() then
+    raise exception 'Administrator access required';
+  end if;
+  if p_user_ids is null or cardinality(p_user_ids) = 0 then
+    raise exception 'Select at least one player profile';
+  end if;
+  if exists (
+    select 1
+    from auth.users account
+    where account.id = any(p_user_ids)
+      and (
+        account.id = auth.uid()
+        or exists (select 1 from public.admin_users admin where admin.user_id = account.id)
+      )
+  ) then
+    raise exception 'Administrators and the current account cannot be deleted here';
+  end if;
+
+  delete from auth.users account
+  where account.id = any(p_user_ids)
+    and account.id <> auth.uid()
+    and not exists (
+      select 1 from public.admin_users admin where admin.user_id = account.id
+    );
+  get diagnostics v_deleted_count = row_count;
+  return v_deleted_count;
+end;
+$$;
+
+create or replace function public.admin_delete_inactive_profiles(p_inactive_days integer)
+returns integer
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+  v_deleted_count integer;
+begin
+  if auth.uid() is null or not public.is_admin() then
+    raise exception 'Administrator access required';
+  end if;
+  if p_inactive_days is null or p_inactive_days < 1 or p_inactive_days > 36500 then
+    raise exception 'Inactive days must be between 1 and 36500';
+  end if;
+
+  delete from auth.users account
+  using public.admin_list_profiles() profile
+  where account.id = profile.user_id
+    and profile.is_admin is false
+    and account.id <> auth.uid()
+    and profile.last_active_at < now() - make_interval(days => p_inactive_days);
+  get diagnostics v_deleted_count = row_count;
+  return v_deleted_count;
+end;
+$$;
+
 revoke all on function public.create_quiz(jsonb) from public, anon;
 revoke all on function public.admin_quiz_analytics(uuid) from public, anon;
+revoke all on function public.admin_list_profiles() from public, anon;
+revoke all on function public.admin_delete_profiles(uuid[]) from public, anon;
+revoke all on function public.admin_delete_inactive_profiles(integer) from public, anon;
 revoke all on function public.is_quiz_session_host(uuid) from public, anon;
 revoke all on function public.is_quiz_session_participant(uuid) from public, anon;
 revoke all on function public.create_live_session(uuid, text) from public, anon;
@@ -1111,6 +1247,9 @@ revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.create_quiz(jsonb) to authenticated;
 grant execute on function public.admin_quiz_analytics(uuid) to authenticated;
+grant execute on function public.admin_list_profiles() to authenticated;
+grant execute on function public.admin_delete_profiles(uuid[]) to authenticated;
+grant execute on function public.admin_delete_inactive_profiles(integer) to authenticated;
 grant execute on function public.is_quiz_session_host(uuid) to authenticated;
 grant execute on function public.is_quiz_session_participant(uuid) to authenticated;
 grant execute on function public.create_live_session(uuid, text) to authenticated;
