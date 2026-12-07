@@ -3,6 +3,8 @@ import { isSupabaseConfigured, supabase } from './lib/supabase.js';
 
 const DEMO_KEY = 'quizclub-demo-v1';
 const LiveSession = React.lazy(() => import('./LiveSession.jsx'));
+const QuizAnalytics = React.lazy(() => import('./QuizAnalytics.jsx'));
+const AdminQuizList = React.lazy(() => import('./AdminQuizList.jsx'));
 const DEMO_QUIZZES = [
   {
     id: 'quiz-planete',
@@ -193,6 +195,9 @@ export default function App() {
   const [joinCode, setJoinCode] = useState('');
   const [sessionQuizId, setSessionQuizId] = useState('');
   const [sessionMode, setSessionMode] = useState('self_paced');
+  const [analyticsQuiz, setAnalyticsQuiz] = useState(null);
+  const [quizAnalytics, setQuizAnalytics] = useState(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [demoData, setDemoData] = useState(() => readDemoStore());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -254,7 +259,7 @@ export default function App() {
         supabase.from('quizzes').select('*').order('created_at', { ascending: false }),
         supabase.from('quiz_levels').select('*').order('sort_order'),
         supabase.from('player_progress').select('*').eq('user_id', user.id),
-        supabase.from('quiz_sessions').select('*').eq('host_id', user.id).neq('status', 'finished').order('created_at', { ascending: false }),
+        supabase.from('quiz_sessions').select('*').eq('host_id', user.id).order('created_at', { ascending: false }),
         supabase.from('quiz_session_participants').select('session_id').eq('user_id', user.id),
       ]);
       if (!active) return;
@@ -445,6 +450,55 @@ export default function App() {
     const { error } = await supabase.from('quizzes').update({ published: !quiz.published }).eq('id', quiz.id);
     if (error) setNotice(`Publication impossible : ${error.message}`);
     else setRefreshVersion((version) => version + 1);
+  }
+
+  async function loadQuizAnalytics(quiz) {
+    setAnalyticsLoading(true);
+    const { data, error } = await supabase.rpc('admin_quiz_analytics', { p_quiz_id: quiz.id });
+    setAnalyticsLoading(false);
+    if (error) {
+      setQuizAnalytics(null);
+      setNotice(`Impossible de charger les statistiques : ${error.message}`);
+      return;
+    }
+    setQuizAnalytics(data);
+  }
+
+  async function openQuizAnalytics(quiz) {
+    setNotice('');
+    setAnalyticsQuiz(quiz);
+    setQuizAnalytics(null);
+    setScreen('quiz-analytics');
+    await loadQuizAnalytics(quiz);
+  }
+
+  async function deleteQuiz(quiz) {
+    const confirmed = window.confirm(`Supprimer « ${quiz.title} » et toutes ses données (niveaux, tentatives, progression et sessions) ? Cette action est définitive.`);
+    if (!confirmed) return;
+    setBusy(true);
+    setNotice('');
+    const { error } = await supabase.from('quizzes').delete().eq('id', quiz.id);
+    setBusy(false);
+    if (error) return setNotice(`Le quiz n’a pas été supprimé : ${error.message}`);
+    setHostedSessions((current) => current.filter((session) => session.quiz_id !== quiz.id));
+    setRefreshVersion((version) => version + 1);
+    if (analyticsQuiz?.id === quiz.id) {
+      setAnalyticsQuiz(null);
+      setQuizAnalytics(null);
+      setScreen('admin');
+    }
+  }
+
+  async function deleteLiveSession(session) {
+    const confirmed = window.confirm(`Supprimer la session ${session.join_code} et toutes ses réponses ? Cette action est définitive.`);
+    if (!confirmed) return;
+    setBusy(true);
+    setNotice('');
+    const { error } = await supabase.from('quiz_sessions').delete().eq('id', session.id);
+    setBusy(false);
+    if (error) return setNotice(`La session n’a pas été supprimée : ${error.message}`);
+    setHostedSessions((current) => current.filter((item) => item.id !== session.id));
+    if (analyticsQuiz?.id === session.quiz_id) await loadQuizAnalytics(analyticsQuiz);
   }
 
   async function createQuiz(event) {
@@ -859,6 +913,25 @@ export default function App() {
           </div>
         )}
 
+        {screen === 'quiz-analytics' && isAdmin && analyticsQuiz && (
+          <Suspense fallback={<div className="empty-state"><p>Chargement des statistiques…</p></div>}>
+            <QuizAnalytics
+              quiz={analyticsQuiz}
+              analytics={quizAnalytics}
+              loading={analyticsLoading}
+              sessions={hostedSessions}
+              busy={busy}
+              onBack={() => setScreen('admin')}
+              onOpenSession={(session) => {
+                sessionStorage.setItem('quizclub-live-session', session.id);
+                setLiveSessionId(session.id);
+                setScreen('live');
+              }}
+              onDeleteSession={deleteLiveSession}
+            />
+          </Suspense>
+        )}
+
         {screen === 'admin' && isAdmin && (
           <div className="page admin-page">
             <div className="topline"><span>Atelier admin</span><span className="admin-badge">{demo ? 'Aperçu local' : <><Icon name="lock" size={14} /> Accès protégé</>}</span></div>
@@ -877,19 +950,14 @@ export default function App() {
                 <button className="button button-dark" disabled={busy || quizzes.every((quiz) => !quiz.published)}>{busy ? 'Création…' : 'Créer une session'} <Icon name="arrow" size={18} /></button>
               </form>
               {quizzes.every((quiz) => !quiz.published) && <p className="quiet-copy">Publiez d’abord un quiz pour pouvoir lancer une session.</p>}
-              {hostedSessions.length > 0 && <div className="active-session-list hosted-session-list">{hostedSessions.map((session) => <article className="active-session-row" key={session.id}><div><strong>{quizzes.find((quiz) => quiz.id === session.quiz_id)?.title || 'Session de quiz'}</strong><span>{session.mode === 'kahoot' ? 'Mode Kahoot' : 'Mode libre'} · Code {session.join_code} · {session.status === 'lobby' ? 'Salle d’attente' : 'En cours'}</span></div><button className="button button-outline" onClick={() => { sessionStorage.setItem('quizclub-live-session', session.id); setLiveSessionId(session.id); setScreen('live'); }}>Ouvrir</button></article>)}</div>}
+              {hostedSessions.length > 0 && <div className="active-session-list hosted-session-list">{hostedSessions.map((session) => <article className="active-session-row" key={session.id}><div><strong>{quizzes.find((quiz) => quiz.id === session.quiz_id)?.title || 'Session de quiz'}</strong><span>{session.mode === 'kahoot' ? 'Mode Kahoot' : 'Mode libre'} · Code {session.join_code} · {session.status === 'lobby' ? 'Salle d’attente' : session.status === 'finished' ? 'Terminée' : 'En cours'}</span></div><div className="session-row-actions"><button className="button button-outline" onClick={() => { sessionStorage.setItem('quizclub-live-session', session.id); setLiveSessionId(session.id); setScreen('live'); }}>Détails</button><button className="button button-danger" disabled={busy} onClick={() => deleteLiveSession(session)}>Supprimer</button></div></article>)}</div>}
             </section>}
             <section className="admin-publish-section">
               <div className="section-heading"><div><p className="eyebrow">Bibliothèque</p><h2>Quiz existants</h2></div><span className="level-count">{quizzes.length} quiz</span></div>
               {quizzes.length === 0 ? <EmptyState text="Créez votre premier quiz avec le formulaire ci-dessous." /> : (
-                <div className="admin-quiz-list">
-                  {quizzes.map((quiz) => (
-                    <div className="admin-quiz-row" key={quiz.id}>
-                      <div><span className="category-chip">{quiz.category}</span><h3>{quiz.title}</h3><p>{quiz.description || 'Aucune description pour le moment.'}</p></div>
-                      <div className="admin-quiz-actions"><span className={`publish-state ${quiz.published ? 'is-published' : ''}`}>{quiz.published ? 'Publié' : 'Brouillon'}</span><button className="button button-outline" onClick={() => togglePublished(quiz)}>{quiz.published ? 'Masquer' : 'Publier'}</button></div>
-                    </div>
-                  ))}
-                </div>
+                <Suspense fallback={<div className="empty-state"><p>Chargement de la bibliothèque…</p></div>}>
+                  <AdminQuizList quizzes={quizzes} demo={demo} busy={busy} onDetails={openQuizAnalytics} onToggle={togglePublished} onDelete={deleteQuiz} />
+                </Suspense>
               )}
             </section>
             <form className="quiz-builder" onSubmit={createQuiz}>

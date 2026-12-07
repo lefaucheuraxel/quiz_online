@@ -65,7 +65,7 @@ L’URL doit ressembler à `https://votre-projet.supabase.co`. Ne lui ajoutez pa
 4. Collez le SQL dans l’éditeur Supabase et cliquez **Run**.
 5. Vérifiez qu’aucune erreur n’est affichée.
 
-Ce script crée les profils, les quiz, les niveaux, les questions, les choix de réponse, les réponses correctes, la progression et les tables/fonctions des sessions en direct. Il active aussi les règles RLS et les fonctions qui protègent l’administration et calculent les scores. Il ajoute les tables de session à Supabase Realtime lorsqu’elles ne le sont pas déjà. Il crée le bucket public `quiz-illustrations` : seuls les admins peuvent y envoyer des images; les illustrations de quiz sont lisibles par les joueurs. Il peut être réexécuté pour recréer ses politiques et fonctions.
+Ce script crée les profils, les quiz, les niveaux, les questions, les choix de réponse, les réponses correctes, la progression, l’historique des réponses individuelles et les tables/fonctions des sessions en direct. Il active aussi les règles RLS et les fonctions qui protègent l’administration et calculent les scores. Il ajoute les tables de session à Supabase Realtime lorsqu’elles ne le sont pas déjà. Il crée le bucket public `quiz-illustrations` : seuls les admins peuvent y envoyer des images; les illustrations de quiz sont lisibles par les joueurs. Il peut être réexécuté pour recréer ses politiques et fonctions.
 
 ## 5. Configurer la connexion des joueurs
 
@@ -196,6 +196,8 @@ Le fichier [`vercel.json`](./vercel.json) configure le retour vers l’applicati
 - L’administrateur crée un quiz, ajoute ses niveaux et questions, puis choisit **Publier**.
 - Les joueurs peuvent ouvrir les quiz publiés. Un score d’au moins 70 % valide le niveau et débloque le suivant.
 - Après chaque niveau, le joueur voit sa réponse, la bonne réponse si nécessaire et l’explication de la question.
+- Dans **Détails** sur un quiz, l’admin consulte les participants uniques et les pourcentages de réponses cumulés entre tentatives classiques et sessions en direct. Il peut aussi rouvrir les résultats de chaque session.
+- L’admin peut supprimer un quiz ou une session. Supprimer un quiz supprime aussi ses niveaux, tentatives, progression et sessions liées; une confirmation est demandée.
 - Les administrateurs peuvent créer des sessions avec un quiz publié et suivre les participants, leurs réponses et le pourcentage de progression. En mode Kahoot, l’hôte ferme chaque question et contrôle le passage à la suivante.
 - Les changements envoyés sur `main` déclenchent un nouveau déploiement Vercel. Les autres branches peuvent produire des déploiements de prévisualisation.
 
@@ -238,6 +240,7 @@ Les quiz de démonstration ne sont visibles qu’en mode aperçu sans Supabase. 
 - La clé publishable Supabase et l’URL du projet sont destinées au navigateur. Les règles RLS et les fonctions SQL du schéma protègent les données.
 - Ne placez jamais de clé `service_role`, de mot de passe de base de données ou d’autre secret dans `VITE_*`, dans le dépôt Git ou dans le navigateur.
 - Les bonnes réponses sont conservées séparément des choix affichés aux joueurs; Supabase les renvoie avec le récapitulatif uniquement lors de l’enregistrement de la tentative.
+- Les choix des tentatives classiques passées avant l’ajout de l’historique ne peuvent pas être reconstitués. Le nombre de participants historiques est estimé depuis la progression enregistrée; les pourcentages classiques commencent avec les nouvelles tentatives après la mise à jour SQL.
 - Les noms de joueurs sont convertis en identifiants e-mail techniques qui ne reçoivent pas de messages. La récupération de mot de passe par e-mail n’est donc pas disponible.
 - Une session par code n’est pas une liste d’invitations nominative : toute personne ayant un compte et le code peut rejoindre avant le démarrage. Ne partagez le code qu’avec le groupe prévu.
 - Utilisez un nom de joueur unique et réutilisez-le à chaque connexion. Deux noms qui se normalisent de la même façon peuvent désigner le même identifiant.

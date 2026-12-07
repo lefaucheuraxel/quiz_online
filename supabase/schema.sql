@@ -66,6 +66,29 @@ create table if not exists public.player_progress (
   primary key (user_id, level_id)
 );
 
+create table if not exists public.player_level_attempts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  level_id uuid not null references public.quiz_levels (id) on delete cascade,
+  score integer not null check (score >= 0),
+  total integer not null check (total > 0),
+  passed boolean not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists player_level_attempts_level_created_idx
+  on public.player_level_attempts (level_id, created_at desc);
+
+create table if not exists public.player_level_attempt_answers (
+  attempt_id uuid not null references public.player_level_attempts (id) on delete cascade,
+  question_id uuid not null references public.questions (id) on delete cascade,
+  selected_answer_id uuid not null references public.answers (id) on delete cascade,
+  primary key (attempt_id, question_id)
+);
+
+create index if not exists player_level_attempt_answers_question_answer_idx
+  on public.player_level_attempt_answers (question_id, selected_answer_id);
+
 create table if not exists public.quiz_sessions (
   id uuid primary key default gen_random_uuid(),
   quiz_id uuid not null references public.quizzes (id) on delete cascade,
@@ -198,6 +221,8 @@ alter table public.questions enable row level security;
 alter table public.answers enable row level security;
 alter table public.answer_keys enable row level security;
 alter table public.player_progress enable row level security;
+alter table public.player_level_attempts enable row level security;
+alter table public.player_level_attempt_answers enable row level security;
 alter table public.quiz_sessions enable row level security;
 alter table public.quiz_session_participants enable row level security;
 alter table public.quiz_session_answers enable row level security;
@@ -230,6 +255,10 @@ create policy "Admins update quizzes"
   on public.quizzes for update to authenticated
   using ((select public.is_admin()))
   with check ((select public.is_admin()));
+drop policy if exists "Admins delete quizzes" on public.quizzes;
+create policy "Admins delete quizzes"
+  on public.quizzes for delete to authenticated
+  using ((select public.is_admin()));
 
 drop policy if exists "Read levels for visible quizzes" on public.quiz_levels;
 create policy "Read levels for visible quizzes"
@@ -292,6 +321,20 @@ drop policy if exists "Players read their progress" on public.player_progress;
 create policy "Players read their progress"
   on public.player_progress for select to authenticated
   using (user_id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists "Players and admins read level attempts" on public.player_level_attempts;
+create policy "Players and admins read level attempts"
+  on public.player_level_attempts for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_admin()));
+drop policy if exists "Players and admins read attempt answers" on public.player_level_attempt_answers;
+create policy "Players and admins read attempt answers"
+  on public.player_level_attempt_answers for select to authenticated
+  using (
+    exists (
+      select 1 from public.player_level_attempts attempt
+      where attempt.id = attempt_id
+        and (attempt.user_id = (select auth.uid()) or (select public.is_admin()))
+    )
+  );
 
 drop policy if exists "Session members read their sessions" on public.quiz_sessions;
 create policy "Session members read their sessions"
@@ -305,6 +348,10 @@ drop policy if exists "Hosts and players read allowed session answers" on public
 create policy "Hosts and players read allowed session answers"
   on public.quiz_session_answers for select to authenticated
   using (user_id = (select auth.uid()) or (select public.is_quiz_session_host(session_id)));
+drop policy if exists "Admins delete quiz sessions" on public.quiz_sessions;
+create policy "Admins delete quiz sessions"
+  on public.quiz_sessions for delete to authenticated
+  using ((select public.is_admin()));
 
 do $$
 begin
@@ -328,6 +375,113 @@ begin
       alter publication supabase_realtime add table public.quiz_session_answers;
     end if;
   end if;
+end;
+$$;
+
+create or replace function public.admin_quiz_analytics(p_quiz_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_analytics jsonb;
+begin
+  if not (select public.is_admin()) then
+    raise exception 'Administrator access required';
+  end if;
+  if not exists (select 1 from public.quizzes where id = p_quiz_id) then
+    raise exception 'Quiz not found';
+  end if;
+
+  with participating_users as (
+    select attempt.user_id
+    from public.player_level_attempts attempt
+    join public.quiz_levels level on level.id = attempt.level_id
+    where level.quiz_id = p_quiz_id
+    union
+    select progress.user_id
+    from public.player_progress progress
+    join public.quiz_levels level on level.id = progress.level_id
+    where level.quiz_id = p_quiz_id
+    union
+    select participant.user_id
+    from public.quiz_session_participants participant
+    join public.quiz_sessions session on session.id = participant.session_id
+    where session.quiz_id = p_quiz_id
+  ),
+  response_rows as (
+    select attempt_answer.question_id, attempt_answer.selected_answer_id as answer_id
+    from public.player_level_attempt_answers attempt_answer
+    join public.player_level_attempts attempt on attempt.id = attempt_answer.attempt_id
+    join public.quiz_levels level on level.id = attempt.level_id
+    where level.quiz_id = p_quiz_id
+    union all
+    select session_answer.question_id, session_answer.answer_id
+    from public.quiz_session_answers session_answer
+    join public.quiz_sessions session on session.id = session_answer.session_id
+    where session.quiz_id = p_quiz_id
+  ),
+  answer_counts as (
+    select question_id, answer_id, count(*)::integer as response_count
+    from response_rows
+    group by question_id, answer_id
+  ),
+  question_totals as (
+    select question_id, count(*)::integer as response_count
+    from response_rows
+    group by question_id
+  )
+  select jsonb_build_object(
+    'participant_count',
+    (select count(*)::integer from participating_users),
+    'questions',
+    coalesce((
+      select jsonb_agg(
+        jsonb_build_object(
+          'question_id', question.id,
+          'prompt', question.prompt,
+          'image_url', question.image_url,
+          'image_alt', question.image_alt,
+          'total_responses', coalesce(question_total.response_count, 0),
+          'answers',
+          coalesce((
+            select jsonb_agg(
+              jsonb_build_object(
+                'answer_id', answer.id,
+                'answer_text', answer.answer_text,
+                'is_correct', exists (
+                  select 1 from public.answer_keys answer_key
+                  where answer_key.answer_id = answer.id
+                ),
+                'response_count', coalesce(answer_count.response_count, 0),
+                'percentage',
+                case when coalesce(answer_total.response_count, 0) = 0 then 0
+                  else round(coalesce(answer_count.response_count, 0) * 100.0 / answer_total.response_count)::integer
+                end
+              )
+              order by answer.sort_order
+            )
+            from public.answers answer
+            left join answer_counts answer_count
+              on answer_count.question_id = answer.question_id
+              and answer_count.answer_id = answer.id
+            left join question_totals answer_total
+              on answer_total.question_id = answer.question_id
+            where answer.question_id = question.id
+          ), '[]'::jsonb)
+        )
+        order by level.sort_order, question.sort_order
+      )
+      from public.questions question
+      join public.quiz_levels level on level.id = question.level_id
+      left join question_totals question_total on question_total.question_id = question.id
+      where level.quiz_id = p_quiz_id
+    ), '[]'::jsonb)
+  )
+  into v_analytics;
+
+  return v_analytics;
 end;
 $$;
 
@@ -795,6 +949,7 @@ declare
   v_score integer;
   v_passed boolean;
   v_review jsonb;
+  v_attempt_id uuid;
 begin
   if v_user_id is null then
     raise exception 'Sign in before submitting an attempt';
@@ -883,6 +1038,18 @@ begin
     completed_at = coalesce(player_progress.completed_at, excluded.completed_at),
     updated_at = now();
 
+  insert into public.player_level_attempts (user_id, level_id, score, total, passed)
+  values (v_user_id, p_level_id, v_score, v_question_count, v_passed)
+  returning id into v_attempt_id;
+
+  insert into public.player_level_attempt_answers (attempt_id, question_id, selected_answer_id)
+  select v_attempt_id, question.id, answer.id
+  from public.questions question
+  join public.answers answer
+    on answer.question_id = question.id
+    and answer.id = any(p_answer_ids)
+  where question.level_id = p_level_id;
+
   return jsonb_build_object(
     'score', v_score,
     'total', v_question_count,
@@ -926,6 +1093,7 @@ end;
 $$;
 
 revoke all on function public.create_quiz(jsonb) from public, anon;
+revoke all on function public.admin_quiz_analytics(uuid) from public, anon;
 revoke all on function public.is_quiz_session_host(uuid) from public, anon;
 revoke all on function public.is_quiz_session_participant(uuid) from public, anon;
 revoke all on function public.create_live_session(uuid, text) from public, anon;
@@ -942,6 +1110,7 @@ revoke all on function public.submit_level_attempt(uuid, uuid[]) from public, an
 revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.create_quiz(jsonb) to authenticated;
+grant execute on function public.admin_quiz_analytics(uuid) to authenticated;
 grant execute on function public.is_quiz_session_host(uuid) to authenticated;
 grant execute on function public.is_quiz_session_participant(uuid) to authenticated;
 grant execute on function public.create_live_session(uuid, text) to authenticated;
@@ -957,12 +1126,15 @@ grant execute on function public.submit_level_attempt(uuid, uuid[]) to authentic
 
 grant select, update on public.profiles to authenticated;
 grant select on public.admin_users to authenticated;
-grant select, insert, update on public.quizzes to authenticated;
+grant select, insert, update, delete on public.quizzes to authenticated;
 grant select, insert, update, delete on public.quiz_levels to authenticated;
 grant select, insert, update, delete on public.questions to authenticated;
 grant select, insert, update, delete on public.answers to authenticated;
 grant select, insert, update, delete on public.answer_keys to authenticated;
 grant select on public.player_progress to authenticated;
+grant select on public.player_level_attempts to authenticated;
+grant select on public.player_level_attempt_answers to authenticated;
 grant select on public.quiz_sessions to authenticated;
 grant select on public.quiz_session_participants to authenticated;
 grant select on public.quiz_session_answers to authenticated;
+grant delete on public.quiz_sessions to authenticated;
