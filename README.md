@@ -216,6 +216,10 @@ Ouvrez le déploiement en erreur puis ses **Build Logs**. Vérifiez que le dép�
 - Vérifiez que le contenu de `supabase/schema.sql` a été exécuté dans le bon projet Supabase.
 - Si les sessions ne sont pas disponibles, réexécutez le fichier complet `supabase/schema.sql` dans le SQL Editor Supabase, puis reconnectez-vous.
 
+### Erreur `function gen_random_bytes(integer) does not exist` à la création d’une session
+
+Cette erreur vient d’une ancienne définition de `create_live_session`. Exécutez dans le SQL Editor Supabase le bloc `create or replace function public.create_live_session(...)` à jour depuis [`supabase/schema.sql`](./supabase/schema.sql), qui génère maintenant le code avec `pg_catalog.gen_random_uuid()`.
+
 ### L’inscription joueur échoue avec une erreur de confirmation
 
 Dans Supabase, désactivez la confirmation des e-mails dans les réglages du fournisseur Email, puis réessayez.

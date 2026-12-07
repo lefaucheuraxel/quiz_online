@@ -457,7 +457,7 @@ begin
   end if;
 
   loop
-    v_code := upper(substr(encode(gen_random_bytes(4), 'hex'), 1, 6));
+    v_code := upper(substr(replace(pg_catalog.gen_random_uuid()::text, '-', ''), 1, 6));
     begin
       insert into public.quiz_sessions (quiz_id, host_id, join_code, mode)
       values (p_quiz_id, auth.uid(), v_code, p_mode)
