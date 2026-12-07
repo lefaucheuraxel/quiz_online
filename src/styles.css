@@ -277,9 +277,11 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .analytics-answer { padding: 10px 12px; border: 1px solid #e4e9e4; border-radius: 5px; background: #fbfcf8; }
 .analytics-answer.is-correct { border-color: #d3e2b8; background: #f7faef; }
 .analytics-answer > div:first-child { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; color: #536b70; font-size: 11px; }
-.analytics-answer strong { flex: 0 0 auto; color: #71848a; font-size: 10px; }
-.analytics-answer.is-correct strong { color: #567442; }
+.analytics-answer strong { flex: 0 0 auto; color: #b94e42; font-size: 10px; }
 .analytics-answer .session-progress { height: 5px; }
+.analytics-answer .session-progress > span { background: #d78276; }
+.analytics-answer.is-correct strong { color: #567442; }
+.analytics-answer.is-correct .session-progress > span { background: #a4c65f; }
 .analytics-history-note { max-width: 760px; margin: -15px 0 33px; color: #829195; font-size: 11px; line-height: 1.55; }
 .quiz-builder { padding: 25px; border: 1px solid #dfe7e0; border-radius: 9px; background: #fffefa; }
 .builder-heading { align-items: center; margin-bottom: 22px; }
@@ -386,9 +388,11 @@ button:disabled { cursor: not-allowed; opacity: .56; }
 .answer-result { padding: 10px 12px; border: 1px solid #e3e9e4; border-radius: 6px; background: #fbfcf8; }
 .answer-result.correct { border-color: #b7cf8e; background: #f4f8e9; }
 .answer-result-label { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 7px; color: #50686e; font-size: 11px; }
-.answer-result-label strong { flex: 0 0 auto; color: #72848a; font-size: 10px; }
+.answer-result-label strong { flex: 0 0 auto; color: #b94e42; font-size: 10px; }
 .answer-result.correct .answer-result-label strong { color: #557342; }
 .answer-result .session-progress { height: 5px; }
+.answer-result .session-progress > span { background: #d78276; }
+.answer-result.correct .session-progress > span { background: #a4c65f; }
 .live-answer-options { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 20px 0 15px; }
 .live-answer-options button { display: flex; align-items: center; gap: 10px; min-height: 57px; padding: 10px 12px; border: 1px solid #dfe7e1; border-radius: 6px; background: white; cursor: pointer; text-align: left; font-size: 12px; }
 .live-answer-options button:hover:not(:disabled), .live-answer-options button.chosen { border-color: #9dbc63; background: #f3f8e6; }
