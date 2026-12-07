@@ -779,11 +779,11 @@ begin
 end;
 $$;
 
-create or replace function public.submit_level_attempt(
+create or replace function public._submit_level_attempt_with_review(
   p_level_id uuid,
   p_answer_ids uuid[]
 )
-returns table (score integer, total integer, passed boolean)
+returns jsonb
 language plpgsql
 security definer
 set search_path = public
@@ -794,6 +794,7 @@ declare
   v_answered_questions integer;
   v_score integer;
   v_passed boolean;
+  v_review jsonb;
 begin
   if v_user_id is null then
     raise exception 'Sign in before submitting an attempt';
@@ -842,6 +843,32 @@ begin
   where answer.id = any(p_answer_ids);
   v_passed := v_score * 100 >= v_question_count * 70;
 
+  select jsonb_agg(
+    jsonb_build_object(
+      'question_id', question.id,
+      'prompt', question.prompt,
+      'explanation', question.explanation,
+      'image_url', question.image_url,
+      'image_alt', question.image_alt,
+      'selected_answer_id', selected_answer.id,
+      'selected_answer_text', selected_answer.answer_text,
+      'correct_answer_id', correct_answer.id,
+      'correct_answer_text', correct_answer.answer_text,
+      'is_correct', selected_answer.id = correct_answer.id
+    )
+    order by question.sort_order
+  )
+  into v_review
+  from public.questions question
+  join public.answers selected_answer
+    on selected_answer.question_id = question.id
+    and selected_answer.id = any(p_answer_ids)
+  join public.answers correct_answer
+    on correct_answer.question_id = question.id
+  join public.answer_keys answer_key
+    on answer_key.answer_id = correct_answer.id
+  where question.level_id = p_level_id;
+
   insert into public.player_progress (
     user_id, level_id, last_score, best_score, attempts, completed_at, updated_at
   )
@@ -856,7 +883,45 @@ begin
     completed_at = coalesce(player_progress.completed_at, excluded.completed_at),
     updated_at = now();
 
-  return query select v_score, v_question_count, v_passed;
+  return jsonb_build_object(
+    'score', v_score,
+    'total', v_question_count,
+    'passed', v_passed,
+    'review', coalesce(v_review, '[]'::jsonb)
+  );
+end;
+$$;
+
+create or replace function public.submit_level_attempt_with_review(
+  p_level_id uuid,
+  p_answer_ids uuid[]
+)
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select public._submit_level_attempt_with_review(p_level_id, p_answer_ids);
+$$;
+
+create or replace function public.submit_level_attempt(
+  p_level_id uuid,
+  p_answer_ids uuid[]
+)
+returns table (score integer, total integer, passed boolean)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_result jsonb;
+begin
+  v_result := public._submit_level_attempt_with_review(p_level_id, p_answer_ids);
+  return query
+    select
+      (v_result ->> 'score')::integer,
+      (v_result ->> 'total')::integer,
+      (v_result ->> 'passed')::boolean;
 end;
 $$;
 
@@ -871,6 +936,8 @@ revoke all on function public.reveal_live_question(uuid) from public, anon;
 revoke all on function public.advance_live_question(uuid) from public, anon;
 revoke all on function public.finish_live_session(uuid) from public, anon;
 revoke all on function public.live_question_results(uuid, uuid) from public, anon;
+revoke all on function public._submit_level_attempt_with_review(uuid, uuid[]) from public, anon;
+revoke all on function public.submit_level_attempt_with_review(uuid, uuid[]) from public, anon;
 revoke all on function public.submit_level_attempt(uuid, uuid[]) from public, anon;
 revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
@@ -885,6 +952,7 @@ grant execute on function public.reveal_live_question(uuid) to authenticated;
 grant execute on function public.advance_live_question(uuid) to authenticated;
 grant execute on function public.finish_live_session(uuid) to authenticated;
 grant execute on function public.live_question_results(uuid, uuid) to authenticated;
+grant execute on function public.submit_level_attempt_with_review(uuid, uuid[]) to authenticated;
 grant execute on function public.submit_level_attempt(uuid, uuid[]) to authenticated;
 
 grant select, update on public.profiles to authenticated;

@@ -120,7 +120,7 @@ Le fichier `.env.local` est ignoré par Git. Ne le forcez pas dans un commit.
 
 1. Ouvrez l’application locale.
 2. Créez un compte joueur avec un nom et un mot de passe.
-3. Connectez-vous et ouvrez un quiz. Répondez à toutes les questions : le score et la progression sont enregistrés dans Supabase.
+3. Connectez-vous et ouvrez un quiz. Répondez à toutes les questions : le score et la progression sont enregistrés dans Supabase, puis le récapitulatif indique les réponses justes, les réponses à corriger et les explications disponibles.
 4. Connectez-vous ensuite depuis l’onglet **Administration** avec le compte admin.
 5. Créez un quiz avec un titre, un thème, au moins un niveau et au moins une question par niveau. Chaque question doit avoir au moins deux choix et une seule bonne réponse. Une illustration est facultative; les formats PNG, JPG et WebP jusqu’à 5 Mo sont acceptés. Ajoutez un texte alternatif pour chaque image.
 6. Publiez le quiz depuis la liste des quiz existants. Un quiz en brouillon n’est pas visible aux joueurs.
@@ -195,6 +195,7 @@ Le fichier [`vercel.json`](./vercel.json) configure le retour vers l’applicati
 - L’administrateur utilise **Administration** avec son adresse e-mail et son mot de passe Supabase.
 - L’administrateur crée un quiz, ajoute ses niveaux et questions, puis choisit **Publier**.
 - Les joueurs peuvent ouvrir les quiz publiés. Un score d’au moins 70 % valide le niveau et débloque le suivant.
+- Après chaque niveau, le joueur voit sa réponse, la bonne réponse si nécessaire et l’explication de la question.
 - Les administrateurs peuvent créer des sessions avec un quiz publié et suivre les participants, leurs réponses et le pourcentage de progression. En mode Kahoot, l’hôte ferme chaque question et contrôle le passage à la suivante.
 - Les changements envoyés sur `main` déclenchent un nouveau déploiement Vercel. Les autres branches peuvent produire des déploiements de prévisualisation.
 
@@ -236,7 +237,7 @@ Les quiz de démonstration ne sont visibles qu’en mode aperçu sans Supabase. 
 
 - La clé publishable Supabase et l’URL du projet sont destinées au navigateur. Les règles RLS et les fonctions SQL du schéma protègent les données.
 - Ne placez jamais de clé `service_role`, de mot de passe de base de données ou d’autre secret dans `VITE_*`, dans le dépôt Git ou dans le navigateur.
-- Les bonnes réponses sont conservées séparément des choix affichés aux joueurs; le score est calculé par Supabase.
+- Les bonnes réponses sont conservées séparément des choix affichés aux joueurs; Supabase les renvoie avec le récapitulatif uniquement lors de l’enregistrement de la tentative.
 - Les noms de joueurs sont convertis en identifiants e-mail techniques qui ne reçoivent pas de messages. La récupération de mot de passe par e-mail n’est donc pas disponible.
 - Une session par code n’est pas une liste d’invitations nominative : toute personne ayant un compte et le code peut rejoindre avant le démarrage. Ne partagez le code qu’avec le groupe prévu.
 - Utilisez un nom de joueur unique et réutilisez-le à chaque connexion. Deux noms qui se normalisent de la même façon peuvent désigner le même identifiant.

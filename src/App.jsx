@@ -390,7 +390,21 @@ export default function App() {
     let outcome;
     if (demo) {
       const score = questions.reduce((sum, question) => sum + (question.answers.find((answer) => answer.id === answers[question.id])?.correct ? 1 : 0), 0);
-      outcome = { score, total: questions.length, passed: score * 100 >= questions.length * 70 };
+      const review = questions.map((question) => {
+        const selectedAnswer = question.answers.find((answer) => answer.id === answers[question.id]);
+        const correctAnswer = question.answers.find((answer) => answer.correct);
+        return {
+          question_id: question.id,
+          prompt: question.prompt,
+          explanation: question.explanation,
+          image_url: question.image_url,
+          image_alt: question.image_alt,
+          selected_answer_text: selectedAnswer?.text || selectedAnswer?.answer_text,
+          correct_answer_text: correctAnswer?.text || correctAnswer?.answer_text,
+          is_correct: selectedAnswer?.id === correctAnswer?.id,
+        };
+      });
+      outcome = { score, total: questions.length, passed: score * 100 >= questions.length * 70, review };
       const old = demoData.progress.find((item) => item.level_id === selectedLevel.id && item.player_name === displayName);
       const row = {
         level_id: selectedLevel.id,
@@ -402,13 +416,16 @@ export default function App() {
       };
       updateDemoData({ ...demoData, progress: [...demoData.progress.filter((item) => !(item.level_id === selectedLevel.id && item.player_name === displayName)), row] });
     } else {
-      const { data, error } = await supabase.rpc('submit_level_attempt', { p_level_id: selectedLevel.id, p_answer_ids: picked });
+      const { data, error } = await supabase.rpc('submit_level_attempt_with_review', { p_level_id: selectedLevel.id, p_answer_ids: picked });
       if (error) {
         setBusy(false);
         return setNotice(`La tentative n’a pas été enregistrée : ${error.message}`);
       }
-      const row = Array.isArray(data) ? data[0] : data;
-      outcome = { score: row.score, total: row.total, passed: row.passed };
+      if (!data || !Array.isArray(data.review)) {
+        setBusy(false);
+        return setNotice('Le récapitulatif est indisponible. Mettez à jour le schéma Supabase puis réessayez.');
+      }
+      outcome = { score: data.score, total: data.total, passed: data.passed, review: data.review };
       setRefreshVersion((version) => version + 1);
     }
     setResult(outcome);
@@ -823,6 +840,21 @@ export default function App() {
             <h1>{result.passed ? 'Niveau terminé !' : 'Belle première étape.'}</h1>
             <p className="result-copy">{result.passed ? 'Votre progression est enregistrée. Le prochain niveau est maintenant ouvert.' : 'Votre résultat est enregistré. Vous pouvez réessayer quand vous le souhaitez.'}</p>
             <div className="score-display"><strong>{result.score}<span>/{result.total}</span></strong><span>bonnes réponses</span></div>
+            {result.review?.length > 0 && <section className="answer-review" aria-label="Récapitulatif des réponses">
+              <div className="answer-review-heading"><div><p className="eyebrow">Correction</p><h2>Le récapitulatif de vos réponses</h2></div><span>{result.review.filter((item) => item.is_correct).length} / {result.review.length} bonnes réponses</span></div>
+              <div className="answer-review-list">
+                {result.review.map((item, index) => (
+                  <article className={`answer-review-item ${item.is_correct ? 'is-correct' : 'is-incorrect'}`} key={item.question_id}>
+                    <div className="answer-review-top"><span>{item.is_correct ? 'Bonne réponse' : 'À revoir'}</span><small>Question {index + 1}</small></div>
+                    <h3>{item.prompt}</h3>
+                    {item.image_url && <img src={item.image_url} alt={item.image_alt || `Illustration : ${item.prompt}`} />}
+                    <p className="review-answer"><span>Votre réponse</span><strong>{item.selected_answer_text}</strong></p>
+                    {!item.is_correct && <p className="review-answer correct-answer"><span>Bonne réponse</span><strong>{item.correct_answer_text}</strong></p>}
+                    {item.explanation && <p className="review-explanation">{item.explanation}</p>}
+                  </article>
+                ))}
+              </div>
+            </section>}
             <div className="result-actions"><button className="button button-dark" onClick={() => setScreen('quiz')}>Continuer le parcours <Icon name="arrow" size={18} /></button><button className="text-button" onClick={goHome}>Retour au tableau</button></div>
           </div>
         )}
