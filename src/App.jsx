@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import { isSupabaseConfigured, supabase } from './lib/supabase.js';
 
 const DEMO_KEY = 'quizclub-demo-v1';
+const LiveSession = React.lazy(() => import('./LiveSession.jsx'));
 const DEMO_QUIZZES = [
   {
     id: 'quiz-planete',
@@ -65,11 +66,53 @@ const DEMO_QUIZZES = [
       },
     ],
   },
+  {
+    id: 'quiz-jardin',
+    title: 'Le jardin des curieux',
+    description: 'Rencontrez les petits alliés du jardin et découvrez comment les plantes grandissent.',
+    category: 'Nature',
+    published: true,
+    levels: [
+      {
+        id: 'jardin-1',
+        title: 'Les petits alliés',
+        questions: [
+          {
+            prompt: 'Quelle visiteuse transporte souvent le pollen de fleur en fleur ?',
+            explanation: 'En butinant, les abeilles transportent du pollen et participent à la pollinisation.',
+            image_url: '/illustrations/abeille-jardin.svg',
+            image_alt: 'Illustration d’une abeille qui butine une fleur rose dans un jardin.',
+            answers: [{ id: 'j1a1', text: 'Une abeille', correct: true }, { id: 'j1a2', text: 'Une coccinelle', correct: false }, { id: 'j1a3', text: 'Une libellule', correct: false }, { id: 'j1a4', text: 'Une fourmi', correct: false }],
+          },
+          {
+            prompt: 'Quelle partie de la plante absorbe principalement l’eau du sol ?',
+            explanation: 'Les racines puisent l’eau et les sels minéraux dans le sol.',
+            image_url: '/illustrations/racines-jardin.svg',
+            image_alt: 'Illustration d’une plante avec ses racines visibles sous la terre.',
+            answers: [{ id: 'j2a1', text: 'Les feuilles', correct: false }, { id: 'j2a2', text: 'La fleur', correct: false }, { id: 'j2a3', text: 'Les racines', correct: true }, { id: 'j2a4', text: 'La tige', correct: false }],
+          },
+        ],
+      },
+      {
+        id: 'jardin-2',
+        title: 'Au fil des saisons',
+        questions: [
+          {
+            prompt: 'De quoi une graine a-t-elle généralement besoin pour commencer à germer ?',
+            explanation: 'Avec de l’eau, de l’air et une température adaptée, une graine peut commencer à germer.',
+            answers: [{ id: 'j3a1', text: 'D’eau et de bonnes conditions', correct: true }, { id: 'j3a2', text: 'De lumière uniquement', correct: false }, { id: 'j3a3', text: 'De sable sec', correct: false }, { id: 'j3a4', text: 'De vent fort', correct: false }],
+          },
+        ],
+      },
+    ],
+  },
 ];
 
 const emptyQuestion = () => ({
   prompt: '',
   explanation: '',
+  image_url: '',
+  image_alt: '',
   answers: [{ text: '', correct: true }, { text: '', correct: false }, { text: '', correct: false }, { text: '', correct: false }],
 });
 
@@ -78,11 +121,33 @@ const emptyLevel = () => ({ title: '', questions: [emptyQuestion()] });
 function readDemoStore() {
   try {
     const stored = JSON.parse(localStorage.getItem(DEMO_KEY));
-    if (stored && Array.isArray(stored.quizzes) && Array.isArray(stored.progress)) return stored;
+    if (stored && Array.isArray(stored.quizzes) && Array.isArray(stored.progress)) {
+      const sampleQuizzes = DEMO_QUIZZES.filter((quiz) => !stored.quizzes.some((savedQuiz) => savedQuiz.id === quiz.id));
+      return { ...stored, quizzes: [...stored.quizzes, ...sampleQuizzes] };
+    }
   } catch {
     // A corrupted local preview can be safely rebuilt from its sample data.
   }
   return { quizzes: DEMO_QUIZZES, progress: [] };
+}
+
+function exampleQuizDraft() {
+  const sample = DEMO_QUIZZES.find((quiz) => quiz.id === 'quiz-jardin');
+  return {
+    title: sample.title,
+    description: sample.description,
+    category: sample.category,
+    levels: sample.levels.map((level) => ({
+      title: level.title,
+      questions: level.questions.map((question) => ({
+        prompt: question.prompt,
+        explanation: question.explanation,
+        image_url: question.image_url || '',
+        image_alt: question.image_alt || '',
+        answers: question.answers.map((answer) => ({ text: answer.text, correct: answer.correct })),
+      })),
+    })),
+  };
 }
 
 function playerEmail(name) {
@@ -122,9 +187,16 @@ export default function App() {
   const [quizzes, setQuizzes] = useState([]);
   const [levels, setLevels] = useState([]);
   const [progress, setProgress] = useState([]);
+  const [hostedSessions, setHostedSessions] = useState([]);
+  const [joinedSessions, setJoinedSessions] = useState([]);
+  const [liveSessionId, setLiveSessionId] = useState(null);
+  const [joinCode, setJoinCode] = useState('');
+  const [sessionQuizId, setSessionQuizId] = useState('');
+  const [sessionMode, setSessionMode] = useState('self_paced');
   const [demoData, setDemoData] = useState(() => readDemoStore());
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [notice, setNotice] = useState('');
   const [selectedQuiz, setSelectedQuiz] = useState(null);
   const [selectedLevel, setSelectedLevel] = useState(null);
@@ -176,16 +248,23 @@ export default function App() {
     let active = true;
     async function loadAccount() {
       setLoading(true);
-      const [profileResult, adminResult, quizResult, levelResult, progressResult] = await Promise.all([
+      const [profileResult, adminResult, quizResult, levelResult, progressResult, hostedResult, participantResult] = await Promise.all([
         supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle(),
         supabase.rpc('is_admin'),
         supabase.from('quizzes').select('*').order('created_at', { ascending: false }),
         supabase.from('quiz_levels').select('*').order('sort_order'),
         supabase.from('player_progress').select('*').eq('user_id', user.id),
+        supabase.from('quiz_sessions').select('*').eq('host_id', user.id).neq('status', 'finished').order('created_at', { ascending: false }),
+        supabase.from('quiz_session_participants').select('session_id').eq('user_id', user.id),
       ]);
       if (!active) return;
-      const failed = [profileResult, adminResult, quizResult, levelResult, progressResult].find((item) => item.error);
+      const failed = [profileResult, adminResult, quizResult, levelResult, progressResult, hostedResult, participantResult].find((item) => item.error);
       if (failed) setNotice(`Supabase : ${failed.error.message}`);
+      const participantSessionIds = [...new Set((participantResult.data || []).map((row) => row.session_id))];
+      const joinedResult = participantSessionIds.length
+        ? await supabase.from('quiz_sessions').select('*').in('id', participantSessionIds).neq('status', 'finished').order('created_at', { ascending: false })
+        : { data: [], error: null };
+      if (joinedResult.error) setNotice(`Supabase : ${joinedResult.error.message}`);
       if (profileResult.data?.display_name) {
         setUser((current) => current && ({ ...current, user_metadata: { ...current.user_metadata, display_name: profileResult.data.display_name } }));
       }
@@ -193,6 +272,13 @@ export default function App() {
       setQuizzes(quizResult.data || []);
       setLevels(levelResult.data || []);
       setProgress(progressResult.data || []);
+      setHostedSessions(hostedResult.data || []);
+      setJoinedSessions(joinedResult.data || []);
+      const savedSessionId = sessionStorage.getItem('quizclub-live-session');
+      if (savedSessionId && [...(hostedResult.data || []), ...(joinedResult.data || [])].some((row) => row.id === savedSessionId)) {
+        setLiveSessionId(savedSessionId);
+        setScreen('live');
+      }
       setLoading(false);
     }
     loadAccount();
@@ -238,6 +324,8 @@ export default function App() {
   }
 
   async function signOut() {
+    sessionStorage.removeItem('quizclub-live-session');
+    setLiveSessionId(null);
     if (demo) {
       sessionStorage.removeItem('quizclub-preview-player');
       sessionStorage.removeItem('quizclub-preview-admin');
@@ -348,10 +436,11 @@ export default function App() {
     const valid = draft.title.trim() && draft.levels.length > 0 && draft.levels.every((level) =>
       level.title.trim() && level.questions.length > 0 && level.questions.every((question) =>
         question.prompt.trim() && question.answers.length >= 2 && question.answers.every((answer) => answer.text.trim()) &&
-        question.answers.filter((answer) => answer.correct).length === 1,
+        question.answers.filter((answer) => answer.correct).length === 1 &&
+        (!question.image_url || question.image_alt.trim()),
       ),
     );
-    if (!valid) return setNotice('Complétez chaque niveau et chaque question, avec une seule bonne réponse par question.');
+    if (!valid) return setNotice('Complétez chaque niveau et chaque question, définissez une bonne réponse et ajoutez un texte alternatif à chaque image.');
     setBusy(true);
     if (demo) {
       const quiz = {
@@ -415,11 +504,111 @@ export default function App() {
     updateDraftQuestion(levelIndex, questionIndexValue, { answers: nextAnswers });
   }
 
+  async function uploadQuestionImage(levelIndex, questionIndexValue, file) {
+    if (!file) return;
+    const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
+    const maxSize = demo ? 256 * 1024 : 5 * 1024 * 1024;
+    if (!allowedTypes.includes(file.type)) {
+      setNotice('Choisissez une image PNG, JPG ou WebP.');
+      return;
+    }
+    if (file.size > maxSize) {
+      setNotice(demo ? 'En aperçu local, choisissez une image de 256 Ko maximum.' : 'La taille maximale d’une image est de 5 Mo.');
+      return;
+    }
+
+    setUploadingImage(true);
+    setNotice('');
+    let imageUrl;
+    if (demo) {
+      try {
+        imageUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => typeof reader.result === 'string'
+            ? resolve(reader.result)
+            : reject(new Error('Le fichier image n’a pas pu être lu.'));
+          reader.onerror = () => reject(new Error('Le fichier image n’a pas pu être lu.'));
+          reader.readAsDataURL(file);
+        });
+      } catch (error) {
+        setUploadingImage(false);
+        setNotice(error.message);
+        return;
+      }
+    } else {
+      const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }[file.type];
+      const filePath = `${user.id}/${crypto.randomUUID()}.${extension}`;
+      const { data, error } = await supabase.storage
+        .from('quiz-illustrations')
+        .upload(filePath, file, { contentType: file.type, cacheControl: '3600', upsert: false });
+      if (error) {
+        setUploadingImage(false);
+        setNotice(`L’image n’a pas été envoyée : ${error.message}`);
+        return;
+      }
+      imageUrl = supabase.storage.from('quiz-illustrations').getPublicUrl(data.path).data.publicUrl;
+    }
+
+    updateDraftQuestion(levelIndex, questionIndexValue, { image_url: imageUrl, image_alt: '' });
+    setUploadingImage(false);
+  }
+
+  function loadExampleQuiz() {
+    const hasDraftContent = draft.title.trim() || draft.levels.some((level) =>
+      level.title.trim() || level.questions.some((question) => question.prompt.trim()),
+    );
+    if (hasDraftContent && !window.confirm('Remplacer le brouillon actuel par le quiz exemple ?')) return;
+    setDraft(exampleQuizDraft());
+    setNotice('Exemple chargé. Vous pouvez modifier son contenu avant de le créer.');
+  }
+
   function goHome() {
+    if (liveSessionId) {
+      sessionStorage.removeItem('quizclub-live-session');
+      setLiveSessionId(null);
+    }
     setScreen('home');
     setSelectedQuiz(null);
     setSelectedLevel(null);
     setNotice('');
+  }
+
+  async function createLiveSession(event) {
+    event.preventDefault();
+    const quizId = sessionQuizId || quizzes.find((quiz) => quiz.published)?.id;
+    if (!quizId) return setNotice('Publiez un quiz avant de créer une session.');
+    setBusy(true);
+    setNotice('');
+    const { data, error } = await supabase.rpc('create_live_session', {
+      p_quiz_id: quizId,
+      p_mode: sessionMode,
+    });
+    setBusy(false);
+    if (error) return setNotice(`La session n’a pas été créée : ${error.message}`);
+    sessionStorage.setItem('quizclub-live-session', data.id);
+    setLiveSessionId(data.id);
+    setScreen('live');
+  }
+
+  async function joinLiveSession(event) {
+    event.preventDefault();
+    if (!joinCode.trim()) return setNotice('Saisissez le code communiqué par l’organisateur.');
+    setBusy(true);
+    setNotice('');
+    const { data, error } = await supabase.rpc('join_live_session', { p_join_code: joinCode.trim() });
+    setBusy(false);
+    if (error) return setNotice(`Impossible de rejoindre la session : ${error.message}`);
+    sessionStorage.setItem('quizclub-live-session', data);
+    setLiveSessionId(data);
+    setJoinCode('');
+    setScreen('live');
+  }
+
+  function exitLiveSession() {
+    sessionStorage.removeItem('quizclub-live-session');
+    setLiveSessionId(null);
+    setScreen(isAdmin ? 'admin' : 'home');
+    setRefreshVersion((version) => version + 1);
   }
 
   if (loading) {
@@ -484,6 +673,10 @@ export default function App() {
   const totalLevels = levels.filter((level) => visibleQuizzes.some((quiz) => quiz.id === level.quiz_id)).length;
   const currentQuestion = questions[questionIndex];
 
+  if (screen === 'live' && liveSessionId && !demo) {
+    return <Suspense fallback={<main className="loading-screen"><span className="brand-mark">q</span><p>On ouvre la session…</p></main>}><LiveSession sessionId={liveSessionId} user={user} onExit={exitLiveSession} /></Suspense>;
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -539,6 +732,14 @@ export default function App() {
               <div className="stat-item"><span className="stat-number">{myProgress.reduce((sum, item) => sum + (item.attempts || 0), 0)}</span><span className="stat-label">parties jouées</span></div>
               <div className="stat-item stat-encouragement"><span className="stat-spark">✳</span><span className="stat-label">Chaque réponse<br />vous fait avancer.</span></div>
             </section>
+            {!demo && <section className="join-session-panel">
+              <div><p className="eyebrow">Jouer ensemble</p><h2>Rejoindre une session</h2><p>Entrez le code partagé par l’organisateur.</p></div>
+              <form onSubmit={joinLiveSession}><label htmlFor="join-session-code">Code de session</label><div><input id="join-session-code" value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} placeholder="ABC123" maxLength={6} autoComplete="off" /><button className="button button-dark" disabled={busy || joinCode.trim().length < 6}>{busy ? 'Connexion…' : 'Rejoindre'}</button></div></form>
+            </section>}
+            {!demo && joinedSessions.length > 0 && <section className="content-section session-resume-section">
+              <div className="section-heading"><div><p className="eyebrow">En cours</p><h2>Vos sessions</h2></div></div>
+              <div className="active-session-list">{joinedSessions.map((session) => <article className="active-session-row" key={session.id}><div><strong>{quizzes.find((quiz) => quiz.id === session.quiz_id)?.title || 'Session de quiz'}</strong><span>{session.mode === 'kahoot' ? 'Mode Kahoot' : 'Mode libre'} · Code {session.join_code}</span></div><button className="button button-outline" onClick={() => { sessionStorage.setItem('quizclub-live-session', session.id); setLiveSessionId(session.id); setScreen('live'); }}>Reprendre</button></article>)}</div>
+            </section>}
             <section className="content-section">
               <div className="section-heading"><div><p className="eyebrow">À votre rythme</p><h2>Reprendre l’exploration</h2></div><button className="text-button" onClick={() => setScreen('library')}>Voir tous les quiz <Icon name="arrow" size={16} /></button></div>
               <QuizGrid quizzes={visibleQuizzes.slice(0, 3)} levels={levels} progress={myProgress} onSelect={openQuiz} />
@@ -592,6 +793,11 @@ export default function App() {
             <div className="play-heading"><p className="eyebrow">{selectedLevel.title}</p><span>Question {questionIndex + 1} sur {questions.length}</span></div>
             <section className="question-panel">
               <h1>{currentQuestion.prompt}</h1>
+              {currentQuestion.image_url && (
+                <figure className="question-illustration">
+                  <img src={currentQuestion.image_url} alt={currentQuestion.image_alt || `Illustration : ${currentQuestion.prompt}`} />
+                </figure>
+              )}
               <div className="answer-list">
                 {currentQuestion.answers.map((answer, index) => (
                   <button key={answer.id} aria-pressed={answers[currentQuestion.id] === answer.id} className={`answer-option ${answers[currentQuestion.id] === answer.id ? 'chosen' : ''}`} onClick={() => setAnswers((current) => ({ ...current, [currentQuestion.id]: answer.id }))}>
@@ -625,6 +831,22 @@ export default function App() {
           <div className="page admin-page">
             <div className="topline"><span>Atelier admin</span><span className="admin-badge">{demo ? 'Aperçu local' : <><Icon name="lock" size={14} /> Accès protégé</>}</span></div>
             <div className="page-heading"><p className="eyebrow">Votre atelier</p><h1>Donnez vie à un quiz.</h1><p>Composez les niveaux, écrivez les questions et choisissez les bonnes réponses.</p></div>
+            {!demo && <section className="live-create-panel">
+              <div className="live-create-copy"><p className="eyebrow">Session en direct</p><h2>Lancez un quiz avec votre groupe.</h2><p>Partagez un code et suivez les réponses au fil de la partie.</p></div>
+              <form onSubmit={createLiveSession} className="live-create-form">
+                <label>Quiz publié<select value={sessionQuizId} onChange={(event) => setSessionQuizId(event.target.value)} required>
+                  <option value="">Choisir un quiz</option>
+                  {quizzes.filter((quiz) => quiz.published).map((quiz) => <option value={quiz.id} key={quiz.id}>{quiz.title}</option>)}
+                </select></label>
+                <label>Déroulement<select value={sessionMode} onChange={(event) => setSessionMode(event.target.value)}>
+                  <option value="self_paced">Libre · chacun répond à son rythme</option>
+                  <option value="kahoot">Kahoot · une question à la fois</option>
+                </select></label>
+                <button className="button button-dark" disabled={busy || quizzes.every((quiz) => !quiz.published)}>{busy ? 'Création…' : 'Créer une session'} <Icon name="arrow" size={18} /></button>
+              </form>
+              {quizzes.every((quiz) => !quiz.published) && <p className="quiet-copy">Publiez d’abord un quiz pour pouvoir lancer une session.</p>}
+              {hostedSessions.length > 0 && <div className="active-session-list hosted-session-list">{hostedSessions.map((session) => <article className="active-session-row" key={session.id}><div><strong>{quizzes.find((quiz) => quiz.id === session.quiz_id)?.title || 'Session de quiz'}</strong><span>{session.mode === 'kahoot' ? 'Mode Kahoot' : 'Mode libre'} · Code {session.join_code} · {session.status === 'lobby' ? 'Salle d’attente' : 'En cours'}</span></div><button className="button button-outline" onClick={() => { sessionStorage.setItem('quizclub-live-session', session.id); setLiveSessionId(session.id); setScreen('live'); }}>Ouvrir</button></article>)}</div>}
+            </section>}
             <section className="admin-publish-section">
               <div className="section-heading"><div><p className="eyebrow">Bibliothèque</p><h2>Quiz existants</h2></div><span className="level-count">{quizzes.length} quiz</span></div>
               {quizzes.length === 0 ? <EmptyState text="Créez votre premier quiz avec le formulaire ci-dessous." /> : (
@@ -639,7 +861,7 @@ export default function App() {
               )}
             </section>
             <form className="quiz-builder" onSubmit={createQuiz}>
-              <div className="builder-heading"><div><p className="eyebrow">Nouvelle création</p><h2>Construire un quiz</h2></div><span className="draft-badge">Brouillon par défaut</span></div>
+              <div className="builder-heading"><div><p className="eyebrow">Nouvelle création</p><h2>Construire un quiz</h2></div><div className="builder-heading-actions"><span className="draft-badge">Brouillon par défaut</span><button type="button" className="button button-outline example-button" onClick={loadExampleQuiz}>Préremplir un quiz exemple</button></div></div>
               <div className="builder-basics">
                 <label>Titre du quiz<input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="Ex. Les grandes inventions" required /></label>
                 <label>Thème<input value={draft.category} onChange={(event) => setDraft((current) => ({ ...current, category: event.target.value }))} placeholder="Ex. Histoire, nature, cinéma…" /></label>
@@ -654,6 +876,14 @@ export default function App() {
                     <div className="builder-question" key={`question-${levelIndex}-${questionIndexValue}`}>
                       <div className="builder-question-top"><strong>Question {questionIndexValue + 1}</strong>{level.questions.length > 1 && <button type="button" className="remove-button" onClick={() => updateDraftLevel(levelIndex, { questions: level.questions.filter((_, index) => index !== questionIndexValue) })}>Retirer</button>}</div>
                       <label>Énoncé<textarea value={question.prompt} onChange={(event) => updateDraftQuestion(levelIndex, questionIndexValue, { prompt: event.target.value })} placeholder="Écrivez votre question…" required rows="2" /></label>
+                      <label className="image-upload-field">Illustration (facultative)
+                        <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy || uploadingImage} onChange={(event) => { uploadQuestionImage(levelIndex, questionIndexValue, event.target.files?.[0]); event.target.value = ''; }} />
+                        <span>{uploadingImage ? 'Envoi de l’image…' : 'PNG, JPG ou WebP. Jusqu’à 5 Mo avec Supabase; 256 Ko en aperçu local.'}</span>
+                      </label>
+                      {question.image_url && <div className="builder-image-preview">
+                        <img src={question.image_url} alt={question.image_alt || ''} />
+                        <label>Texte alternatif pour les lecteurs d’écran<input value={question.image_alt} onChange={(event) => updateDraftQuestion(levelIndex, questionIndexValue, { image_alt: event.target.value })} placeholder="Décrivez brièvement l’image" required /></label>
+                      </div>}
                       <div className="builder-answers">
                         {question.answers.map((answer, answerIndex) => (
                           <label className={`builder-answer ${answer.correct ? 'correct' : ''}`} key={`answer-${answerIndex}`}>
@@ -670,7 +900,7 @@ export default function App() {
                 </section>
               ))}
               <button type="button" className="add-level" onClick={() => setDraft((current) => ({ ...current, levels: [...current.levels, emptyLevel()] }))}><Icon name="plus" size={17} /> Ajouter un niveau</button>
-              <div className="builder-submit"><span>Les bonnes réponses restent invisibles aux joueurs.</span><button className="button button-dark" disabled={busy}>{busy ? 'Création…' : 'Créer le quiz'} <Icon name="arrow" size={18} /></button></div>
+              <div className="builder-submit"><span>Les bonnes réponses restent invisibles aux joueurs.</span><button className="button button-dark" disabled={busy || uploadingImage}>{busy ? 'Création…' : uploadingImage ? 'Envoi de l’image…' : 'Créer le quiz'} <Icon name="arrow" size={18} /></button></div>
             </form>
           </div>
         )}

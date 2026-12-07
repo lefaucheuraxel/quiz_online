@@ -34,9 +34,14 @@ create table if not exists public.questions (
   level_id uuid not null references public.quiz_levels (id) on delete cascade,
   prompt text not null,
   explanation text not null default '',
+  image_url text,
+  image_alt text not null default '',
   sort_order integer not null,
   unique (level_id, sort_order)
 );
+
+alter table public.questions add column if not exists image_url text;
+alter table public.questions add column if not exists image_alt text not null default '';
 
 create table if not exists public.answers (
   id uuid primary key default gen_random_uuid(),
@@ -61,6 +66,39 @@ create table if not exists public.player_progress (
   primary key (user_id, level_id)
 );
 
+create table if not exists public.quiz_sessions (
+  id uuid primary key default gen_random_uuid(),
+  quiz_id uuid not null references public.quizzes (id) on delete cascade,
+  host_id uuid not null references auth.users (id) on delete cascade,
+  join_code text not null unique check (join_code ~ '^[A-F0-9]{6}$'),
+  mode text not null check (mode in ('self_paced', 'kahoot')),
+  status text not null default 'lobby' check (status in ('lobby', 'active', 'finished')),
+  current_question_id uuid references public.questions (id) on delete set null,
+  accepting_answers boolean not null default false,
+  results_revealed boolean not null default false,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  finished_at timestamptz
+);
+
+create table if not exists public.quiz_session_participants (
+  session_id uuid not null references public.quiz_sessions (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  joined_at timestamptz not null default now(),
+  primary key (session_id, user_id)
+);
+
+create table if not exists public.quiz_session_answers (
+  session_id uuid not null,
+  user_id uuid not null,
+  question_id uuid not null references public.questions (id) on delete cascade,
+  answer_id uuid not null references public.answers (id) on delete cascade,
+  answered_at timestamptz not null default now(),
+  primary key (session_id, user_id, question_id),
+  foreign key (session_id, user_id)
+    references public.quiz_session_participants (session_id, user_id) on delete cascade
+);
+
 create or replace function public.is_admin()
 returns boolean
 language sql
@@ -72,6 +110,37 @@ as $$
     select 1 from public.admin_users where user_id = (select auth.uid())
   );
 $$;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values (
+  'quiz-illustrations',
+  'quiz-illustrations',
+  true,
+  5242880,
+  array['image/jpeg', 'image/png', 'image/webp']
+)
+on conflict (id) do update set
+  public = excluded.public,
+  file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Quiz illustrations are publicly readable" on storage.objects;
+create policy "Quiz illustrations are publicly readable"
+  on storage.objects for select to public
+  using (bucket_id = 'quiz-illustrations');
+drop policy if exists "Admins upload quiz illustrations" on storage.objects;
+create policy "Admins upload quiz illustrations"
+  on storage.objects for insert to authenticated
+  with check (bucket_id = 'quiz-illustrations' and (select public.is_admin()));
+drop policy if exists "Admins update quiz illustrations" on storage.objects;
+create policy "Admins update quiz illustrations"
+  on storage.objects for update to authenticated
+  using (bucket_id = 'quiz-illustrations' and (select public.is_admin()))
+  with check (bucket_id = 'quiz-illustrations' and (select public.is_admin()));
+drop policy if exists "Admins delete quiz illustrations" on storage.objects;
+create policy "Admins delete quiz illustrations"
+  on storage.objects for delete to authenticated
+  using (bucket_id = 'quiz-illustrations' and (select public.is_admin()));
 
 create or replace function public.create_profile_for_new_user()
 returns trigger
@@ -95,6 +164,32 @@ create trigger create_profile_after_signup
   after insert on auth.users
   for each row execute procedure public.create_profile_for_new_user();
 
+create or replace function public.is_quiz_session_host(p_session_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.quiz_sessions session
+    where session.id = p_session_id and session.host_id = (select auth.uid())
+  );
+$$;
+
+create or replace function public.is_quiz_session_participant(p_session_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.quiz_session_participants participant
+    where participant.session_id = p_session_id and participant.user_id = (select auth.uid())
+  );
+$$;
+
 alter table public.profiles enable row level security;
 alter table public.admin_users enable row level security;
 alter table public.quizzes enable row level security;
@@ -103,6 +198,9 @@ alter table public.questions enable row level security;
 alter table public.answers enable row level security;
 alter table public.answer_keys enable row level security;
 alter table public.player_progress enable row level security;
+alter table public.quiz_sessions enable row level security;
+alter table public.quiz_session_participants enable row level security;
+alter table public.quiz_session_answers enable row level security;
 
 drop policy if exists "Players read their profile" on public.profiles;
 create policy "Players read their profile"
@@ -195,6 +293,44 @@ create policy "Players read their progress"
   on public.player_progress for select to authenticated
   using (user_id = (select auth.uid()) or (select public.is_admin()));
 
+drop policy if exists "Session members read their sessions" on public.quiz_sessions;
+create policy "Session members read their sessions"
+  on public.quiz_sessions for select to authenticated
+  using (host_id = (select auth.uid()) or (select public.is_quiz_session_participant(id)));
+drop policy if exists "Session members read participants" on public.quiz_session_participants;
+create policy "Session members read participants"
+  on public.quiz_session_participants for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_quiz_session_host(session_id)));
+drop policy if exists "Hosts and players read allowed session answers" on public.quiz_session_answers;
+create policy "Hosts and players read allowed session answers"
+  on public.quiz_session_answers for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.is_quiz_session_host(session_id)));
+
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'quiz_sessions'
+    ) then
+      alter publication supabase_realtime add table public.quiz_sessions;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'quiz_session_participants'
+    ) then
+      alter publication supabase_realtime add table public.quiz_session_participants;
+    end if;
+    if not exists (
+      select 1 from pg_publication_tables
+      where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'quiz_session_answers'
+    ) then
+      alter publication supabase_realtime add table public.quiz_session_answers;
+    end if;
+  end if;
+end;
+$$;
+
 create or replace function public.create_quiz(p_quiz jsonb)
 returns uuid
 language plpgsql
@@ -259,11 +395,13 @@ begin
         raise exception 'Each question must have exactly one correct answer';
       end if;
 
-      insert into public.questions (level_id, prompt, explanation, sort_order)
+      insert into public.questions (level_id, prompt, explanation, image_url, image_alt, sort_order)
       values (
         v_level_id,
         trim(v_question ->> 'prompt'),
         coalesce(v_question ->> 'explanation', ''),
+        nullif(trim(v_question ->> 'image_url'), ''),
+        coalesce(v_question ->> 'image_alt', ''),
         v_question_order
       )
       returning id into v_question_id;
@@ -285,6 +423,359 @@ begin
     end loop;
   end loop;
   return v_quiz_id;
+end;
+$$;
+
+create or replace function public.create_live_session(
+  p_quiz_id uuid,
+  p_mode text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+  v_code text;
+begin
+  if not (select public.is_admin()) then
+    raise exception 'Administrator access required';
+  end if;
+  if p_mode not in ('self_paced', 'kahoot') then
+    raise exception 'Invalid session mode';
+  end if;
+  if not exists (select 1 from public.quizzes where id = p_quiz_id and published) then
+    raise exception 'Choose a published quiz';
+  end if;
+  if not exists (
+    select 1 from public.questions question
+    join public.quiz_levels level on level.id = question.level_id
+    where level.quiz_id = p_quiz_id
+  ) then
+    raise exception 'The quiz has no questions';
+  end if;
+
+  loop
+    v_code := upper(substr(encode(gen_random_bytes(4), 'hex'), 1, 6));
+    begin
+      insert into public.quiz_sessions (quiz_id, host_id, join_code, mode)
+      values (p_quiz_id, auth.uid(), v_code, p_mode)
+      returning * into v_session;
+      exit;
+    exception when unique_violation then
+      v_code := null;
+    end;
+  end loop;
+  return to_jsonb(v_session);
+end;
+$$;
+
+create or replace function public.join_live_session(p_join_code text)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in before joining a session';
+  end if;
+  select * into v_session
+  from public.quiz_sessions
+  where join_code = upper(trim(p_join_code))
+  for update;
+  if not found or v_session.status <> 'lobby' then
+    raise exception 'This session is unavailable or has already started';
+  end if;
+  if v_session.host_id = auth.uid() then
+    raise exception 'The host cannot join as a participant';
+  end if;
+  insert into public.quiz_session_participants (session_id, user_id)
+  values (v_session.id, auth.uid())
+  on conflict (session_id, user_id) do nothing;
+  return v_session.id;
+end;
+$$;
+
+create or replace function public.start_live_session(p_session_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+  v_question_id uuid;
+begin
+  select * into v_session
+  from public.quiz_sessions
+  where id = p_session_id and host_id = auth.uid()
+  for update;
+  if not found or v_session.status <> 'lobby' then
+    raise exception 'This session cannot be started';
+  end if;
+  if not exists (
+    select 1 from public.quiz_session_participants participant
+    where participant.session_id = p_session_id
+  ) then
+    raise exception 'At least one player must join before starting';
+  end if;
+
+  if v_session.mode = 'kahoot' then
+    select question.id into v_question_id
+    from public.questions question
+    join public.quiz_levels level on level.id = question.level_id
+    where level.quiz_id = v_session.quiz_id
+    order by level.sort_order, question.sort_order
+    limit 1;
+    if v_question_id is null then
+      raise exception 'The quiz has no questions';
+    end if;
+  end if;
+
+  update public.quiz_sessions set
+    status = 'active',
+    current_question_id = v_question_id,
+    accepting_answers = true,
+    results_revealed = false,
+    started_at = now()
+  where id = p_session_id
+  returning * into v_session;
+  return to_jsonb(v_session);
+end;
+$$;
+
+create or replace function public.submit_live_answer(
+  p_session_id uuid,
+  p_question_id uuid,
+  p_answer_id uuid
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+begin
+  if auth.uid() is null then
+    raise exception 'Sign in before answering';
+  end if;
+  select * into v_session
+  from public.quiz_sessions
+  where id = p_session_id
+  for update;
+  if not found or v_session.status <> 'active' or not v_session.accepting_answers then
+    raise exception 'This session is not accepting answers';
+  end if;
+  if not exists (
+    select 1 from public.quiz_session_participants participant
+    where participant.session_id = p_session_id and participant.user_id = auth.uid()
+  ) then
+    raise exception 'Join the session before answering';
+  end if;
+  if v_session.mode = 'kahoot' and v_session.current_question_id <> p_question_id then
+    raise exception 'This is not the current question';
+  end if;
+  if not exists (
+    select 1 from public.questions question
+    join public.quiz_levels level on level.id = question.level_id
+    where question.id = p_question_id and level.quiz_id = v_session.quiz_id
+  ) or not exists (
+    select 1 from public.answers answer
+    where answer.id = p_answer_id and answer.question_id = p_question_id
+  ) then
+    raise exception 'The question or answer does not belong to this quiz';
+  end if;
+  if v_session.mode = 'kahoot' and exists (
+    select 1 from public.quiz_session_answers existing
+    where existing.session_id = p_session_id
+      and existing.user_id = auth.uid()
+      and existing.question_id = p_question_id
+  ) then
+    raise exception 'You have already answered this question';
+  end if;
+
+  insert into public.quiz_session_answers (session_id, user_id, question_id, answer_id)
+  values (p_session_id, auth.uid(), p_question_id, p_answer_id)
+  on conflict (session_id, user_id, question_id) do update set
+    answer_id = excluded.answer_id,
+    answered_at = now();
+end;
+$$;
+
+create or replace function public.reveal_live_question(p_session_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+begin
+  update public.quiz_sessions set
+    accepting_answers = false,
+    results_revealed = true
+  where id = p_session_id
+    and host_id = auth.uid()
+    and mode = 'kahoot'
+    and status = 'active'
+    and accepting_answers
+  returning * into v_session;
+  if not found then
+    raise exception 'This question cannot be revealed';
+  end if;
+  return to_jsonb(v_session);
+end;
+$$;
+
+create or replace function public.advance_live_question(p_session_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+  v_current_level_order integer;
+  v_current_question_order integer;
+  v_next_question_id uuid;
+begin
+  select * into v_session
+  from public.quiz_sessions
+  where id = p_session_id and host_id = auth.uid()
+  for update;
+  if not found or v_session.mode <> 'kahoot' or v_session.status <> 'active'
+    or v_session.accepting_answers or not v_session.results_revealed then
+    raise exception 'Reveal the current question before advancing';
+  end if;
+
+  select level.sort_order, question.sort_order
+  into v_current_level_order, v_current_question_order
+  from public.questions question
+  join public.quiz_levels level on level.id = question.level_id
+  where question.id = v_session.current_question_id;
+
+  select question.id into v_next_question_id
+  from public.questions question
+  join public.quiz_levels level on level.id = question.level_id
+  where level.quiz_id = v_session.quiz_id
+    and (level.sort_order, question.sort_order) > (v_current_level_order, v_current_question_order)
+  order by level.sort_order, question.sort_order
+  limit 1;
+
+  if v_next_question_id is null then
+    update public.quiz_sessions set
+      status = 'finished',
+      accepting_answers = false,
+      finished_at = now()
+    where id = p_session_id
+    returning * into v_session;
+  else
+    update public.quiz_sessions set
+      current_question_id = v_next_question_id,
+      accepting_answers = true,
+      results_revealed = false
+    where id = p_session_id
+    returning * into v_session;
+  end if;
+  return to_jsonb(v_session);
+end;
+$$;
+
+create or replace function public.finish_live_session(p_session_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+begin
+  update public.quiz_sessions set
+    status = 'finished',
+    accepting_answers = false,
+    results_revealed = true,
+    finished_at = now()
+  where id = p_session_id and host_id = auth.uid() and status <> 'finished'
+  returning * into v_session;
+  if not found then
+    raise exception 'This session cannot be finished';
+  end if;
+  return to_jsonb(v_session);
+end;
+$$;
+
+create or replace function public.live_question_results(
+  p_session_id uuid,
+  p_question_id uuid
+)
+returns table (
+  answer_id uuid,
+  answer_text text,
+  is_correct boolean,
+  response_count integer,
+  percentage integer
+)
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_session public.quiz_sessions%rowtype;
+  v_participant_count integer;
+begin
+  select * into v_session
+  from public.quiz_sessions
+  where id = p_session_id;
+  if not found then
+    raise exception 'Session not found';
+  end if;
+  if v_session.host_id <> auth.uid() and not exists (
+    select 1 from public.quiz_session_participants participant
+    where participant.session_id = p_session_id and participant.user_id = auth.uid()
+  ) then
+    raise exception 'Join the session to view results';
+  end if;
+  if v_session.host_id <> auth.uid()
+    and not (
+      (v_session.mode = 'kahoot' and v_session.results_revealed and v_session.current_question_id = p_question_id)
+      or (v_session.mode = 'self_paced' and v_session.status = 'finished')
+    ) then
+    raise exception 'Results are not available yet';
+  end if;
+  if not exists (
+    select 1 from public.questions question
+    join public.quiz_levels level on level.id = question.level_id
+    where question.id = p_question_id and level.quiz_id = v_session.quiz_id
+  ) then
+    raise exception 'Question does not belong to this session';
+  end if;
+
+  select count(*) into v_participant_count
+  from public.quiz_session_participants participant
+  where participant.session_id = p_session_id;
+
+  return query
+  select
+    answer.id,
+    answer.answer_text,
+    exists (select 1 from public.answer_keys key where key.answer_id = answer.id),
+    count(session_answer.answer_id)::integer,
+    case when v_participant_count = 0 then 0
+      else round(count(session_answer.answer_id) * 100.0 / v_participant_count)::integer
+    end
+  from public.answers answer
+  left join public.quiz_session_answers session_answer
+    on session_answer.answer_id = answer.id
+    and session_answer.session_id = p_session_id
+    and session_answer.question_id = p_question_id
+  where answer.question_id = p_question_id
+  group by answer.id, answer.answer_text, answer.sort_order
+  order by answer.sort_order;
 end;
 $$;
 
@@ -370,10 +861,30 @@ end;
 $$;
 
 revoke all on function public.create_quiz(jsonb) from public, anon;
+revoke all on function public.is_quiz_session_host(uuid) from public, anon;
+revoke all on function public.is_quiz_session_participant(uuid) from public, anon;
+revoke all on function public.create_live_session(uuid, text) from public, anon;
+revoke all on function public.join_live_session(text) from public, anon;
+revoke all on function public.start_live_session(uuid) from public, anon;
+revoke all on function public.submit_live_answer(uuid, uuid, uuid) from public, anon;
+revoke all on function public.reveal_live_question(uuid) from public, anon;
+revoke all on function public.advance_live_question(uuid) from public, anon;
+revoke all on function public.finish_live_session(uuid) from public, anon;
+revoke all on function public.live_question_results(uuid, uuid) from public, anon;
 revoke all on function public.submit_level_attempt(uuid, uuid[]) from public, anon;
 revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
 grant execute on function public.create_quiz(jsonb) to authenticated;
+grant execute on function public.is_quiz_session_host(uuid) to authenticated;
+grant execute on function public.is_quiz_session_participant(uuid) to authenticated;
+grant execute on function public.create_live_session(uuid, text) to authenticated;
+grant execute on function public.join_live_session(text) to authenticated;
+grant execute on function public.start_live_session(uuid) to authenticated;
+grant execute on function public.submit_live_answer(uuid, uuid, uuid) to authenticated;
+grant execute on function public.reveal_live_question(uuid) to authenticated;
+grant execute on function public.advance_live_question(uuid) to authenticated;
+grant execute on function public.finish_live_session(uuid) to authenticated;
+grant execute on function public.live_question_results(uuid, uuid) to authenticated;
 grant execute on function public.submit_level_attempt(uuid, uuid[]) to authenticated;
 
 grant select, update on public.profiles to authenticated;
@@ -384,3 +895,6 @@ grant select, insert, update, delete on public.questions to authenticated;
 grant select, insert, update, delete on public.answers to authenticated;
 grant select, insert, update, delete on public.answer_keys to authenticated;
 grant select on public.player_progress to authenticated;
+grant select on public.quiz_sessions to authenticated;
+grant select on public.quiz_session_participants to authenticated;
+grant select on public.quiz_session_answers to authenticated;

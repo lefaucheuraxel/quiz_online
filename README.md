@@ -1,6 +1,6 @@
 # Quizclub
 
-Quizclub est une application web française de quiz à niveaux. Les joueurs répondent à des questions, débloquent les niveaux suivants et retrouvent leur progression. Les administrateurs créent des quiz, leurs niveaux et leurs questions, puis les publient.
+Quizclub est une application web française de quiz à niveaux. Les joueurs répondent à des questions, débloquent les niveaux suivants et retrouvent leur progression. Les administrateurs créent et publient des quiz illustrés, puis peuvent lancer des sessions de groupe en mode libre ou Kahoot.
 
 Ce guide accompagne le projet de l’installation jusqu’à sa mise en ligne sur Vercel avec Supabase.
 
@@ -65,7 +65,7 @@ L’URL doit ressembler à `https://votre-projet.supabase.co`. Ne lui ajoutez pa
 4. Collez le SQL dans l’éditeur Supabase et cliquez **Run**.
 5. Vérifiez qu’aucune erreur n’est affichée.
 
-Ce script crée les profils, les quiz, les niveaux, les questions, les choix de réponse, les réponses correctes et la progression. Il active aussi les règles RLS et les fonctions qui protègent l’administration et calculent les scores. Il peut être réexécuté pour recréer ses politiques et fonctions.
+Ce script crée les profils, les quiz, les niveaux, les questions, les choix de réponse, les réponses correctes, la progression et les tables/fonctions des sessions en direct. Il active aussi les règles RLS et les fonctions qui protègent l’administration et calculent les scores. Il ajoute les tables de session à Supabase Realtime lorsqu’elles ne le sont pas déjà. Il crée le bucket public `quiz-illustrations` : seuls les admins peuvent y envoyer des images; les illustrations de quiz sont lisibles par les joueurs. Il peut être réexécuté pour recréer ses politiques et fonctions.
 
 ## 5. Configurer la connexion des joueurs
 
@@ -122,8 +122,14 @@ Le fichier `.env.local` est ignoré par Git. Ne le forcez pas dans un commit.
 2. Créez un compte joueur avec un nom et un mot de passe.
 3. Connectez-vous et ouvrez un quiz. Répondez à toutes les questions : le score et la progression sont enregistrés dans Supabase.
 4. Connectez-vous ensuite depuis l’onglet **Administration** avec le compte admin.
-5. Créez un quiz avec un titre, un thème, au moins un niveau et au moins une question par niveau. Chaque question doit avoir au moins deux choix et une seule bonne réponse.
+5. Créez un quiz avec un titre, un thème, au moins un niveau et au moins une question par niveau. Chaque question doit avoir au moins deux choix et une seule bonne réponse. Une illustration est facultative; les formats PNG, JPG et WebP jusqu’à 5 Mo sont acceptés. Ajoutez un texte alternatif pour chaque image.
 6. Publiez le quiz depuis la liste des quiz existants. Un quiz en brouillon n’est pas visible aux joueurs.
+7. Depuis le tableau de bord admin, créez une session à partir d’un quiz publié. Choisissez **Libre** pour laisser chaque participant avancer à son rythme ou **Kahoot** pour afficher une question à la fois. Partagez le code de six caractères avec les joueurs connectés.
+8. Les joueurs saisissent le code sur leur tableau de bord. En mode libre, l’admin voit la progression, les choix et la répartition des réponses. En mode Kahoot, il ferme chaque question pour révéler les résultats, puis lance la suivante. Les joueurs voient les résultats après leur révélation.
+
+Le bouton **Préremplir un quiz exemple** charge *Le jardin des curieux*, un parcours avec des illustrations originales. Vous pouvez le modifier, le créer puis le publier. En mode aperçu sans Supabase, les images importées sont limitées à 256 Ko et restent dans le navigateur.
+
+Le code est partagé : tout utilisateur connecté qui le connaît peut rejoindre la session tant qu’elle est dans la salle d’attente. Une session rejointe reste accessible depuis le tableau de bord après actualisation. Les sessions en direct nécessitent le schéma SQL exécuté dans le projet Supabase.
 
 Pour vérifier la compilation de production avant le déploiement :
 
@@ -189,6 +195,7 @@ Le fichier [`vercel.json`](./vercel.json) configure le retour vers l’applicati
 - L’administrateur utilise **Administration** avec son adresse e-mail et son mot de passe Supabase.
 - L’administrateur crée un quiz, ajoute ses niveaux et questions, puis choisit **Publier**.
 - Les joueurs peuvent ouvrir les quiz publiés. Un score d’au moins 70 % valide le niveau et débloque le suivant.
+- Les administrateurs peuvent créer des sessions avec un quiz publié et suivre les participants, leurs réponses et le pourcentage de progression. En mode Kahoot, l’hôte ferme chaque question et contrôle le passage à la suivante.
 - Les changements envoyés sur `main` déclenchent un nouveau déploiement Vercel. Les autres branches peuvent produire des déploiements de prévisualisation.
 
 ## 12. Dépannage
@@ -207,6 +214,7 @@ Ouvrez le déploiement en erreur puis ses **Build Logs**. Vérifiez que le dép�
 - Vérifiez que l’URL se termine par `.supabase.co`, sans `/rest/v1/`.
 - Vérifiez que les variables sont définies pour l’environnement du déploiement, puis redéployez.
 - Vérifiez que le contenu de `supabase/schema.sql` a été exécuté dans le bon projet Supabase.
+- Si les sessions ne sont pas disponibles, réexécutez le fichier complet `supabase/schema.sql` dans le SQL Editor Supabase, puis reconnectez-vous.
 
 ### L’inscription joueur échoue avec une erreur de confirmation
 
@@ -226,5 +234,6 @@ Les quiz de démonstration ne sont visibles qu’en mode aperçu sans Supabase. 
 - Ne placez jamais de clé `service_role`, de mot de passe de base de données ou d’autre secret dans `VITE_*`, dans le dépôt Git ou dans le navigateur.
 - Les bonnes réponses sont conservées séparément des choix affichés aux joueurs; le score est calculé par Supabase.
 - Les noms de joueurs sont convertis en identifiants e-mail techniques qui ne reçoivent pas de messages. La récupération de mot de passe par e-mail n’est donc pas disponible.
+- Une session par code n’est pas une liste d’invitations nominative : toute personne ayant un compte et le code peut rejoindre avant le démarrage. Ne partagez le code qu’avec le groupe prévu.
 - Utilisez un nom de joueur unique et réutilisez-le à chaque connexion. Deux noms qui se normalisent de la même façon peuvent désigner le même identifiant.
 - Le mode aperçu stocke les données dans le navigateur et n’est pas sécurisé. Il ne remplace ni Supabase ni l’authentification réelle en production.
